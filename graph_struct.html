@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>struct graph</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      margin: 0;
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #controls {
+      width: 350px;
+      padding: 15px;
+      box-shadow: 2px 0 5px rgba(0, 0, 0, 0.1);
+      overflow-y: auto;
+      background-color: #f9f9f9;
+      z-index: 10;
+    }
+
+    #visualization {
+      flex-grow: 1;
+      position: relative;
+    }
+
+    svg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    h2, h3 {
+      margin-top: 0;
+      color: #333;
+    }
+
+    hr {
+      border: none;
+      border-top: 1px solid #ddd;
+      margin: 20px 0;
+    }
+
+    textarea {
+      width: 100%;
+      height: 200px;
+      box-sizing: border-box;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      padding: 8px;
+      font-family: monospace;
+      font-size: 12px;
+    }
+
+    button {
+      width: 100%;
+      padding: 10px;
+      font-size: 16px;
+      background-color: #2c5a94;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+
+    button:hover {
+      background-color: #346bb1;
+    }
+
+    input[type="file"] {
+      margin-top: 5px;
+    }
+
+    #error-message {
+      color: #d9534f;
+      background-color: #f2dede;
+      border: 1px solid #ebccd1;
+      padding: 10px;
+      border-radius: 4px;
+      margin-top: 15px;
+      display: none;
+      word-wrap: break-word;
+    }
+
+    .node {
+      cursor: pointer;
+    }
+
+    .node circle {
+      stroke-width: 2px;
+      transition: transform 0.2s ease-in-out;
+    }
+
+    .node:hover circle {
+      transform: scale(1.2);
+    }
+
+    .node text {
+      font-size: 12px;
+      paint-order: stroke;
+      stroke: #fff;
+      stroke-width: 3px;
+    }
+
+    .count-text {
+      font-size: 10px;
+      font-weight: bold;
+      fill: crimson;
+      text-anchor: middle;
+      pointer-events: none;
+    }
+
+    .link {
+      fill: none;
+      stroke: #ccc;
+      stroke-width: 1.5px;
+    }
+
+    .node.struct circle {
+      fill: #555;
+      stroke: #333;
+    }
+
+    .node.array-struct circle {
+      fill: #2c5a94;
+      stroke: #1a3c63;
+    }
+
+    .node.array-basic circle {
+      fill: #a3c0e5;
+      stroke: #6a95c9;
+    }
+
+    .node.leaf circle {
+      fill: #fff;
+      stroke: #a3c0e5;
+    }
+
+    #tooltip {
+      position: absolute;
+      display: none;
+      background-color: rgba(0, 0, 0, 0.75);
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 4px;
+      font-size: 13px;
+      pointer-events: none;
+      line-height: 1.5;
+      z-index: 20;
+    }
+
+    #tooltip strong {
+      color: #a3c0e5;
+    }
+
+    #legend {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      background-color: rgba(255, 255, 255, 0.9);
+      padding: 10px 15px;
+      border-radius: 6px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+      font-size: 13px;
+      z-index: 20;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+
+    .legend-item:last-child {
+      margin-bottom: 0;
+    }
+
+    .legend-swatch {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      margin-right: 8px;
+      border: 2px solid;
+    }
+  </style>
+</head>
+<body>
+<div id="controls">
+  <h2>控制面板</h2>
+  <label for="json-file-input"><strong>1. 上传JSON文件</strong></label><br>
+  <input type="file" id="json-file-input" accept=".json,application/json">
+  <hr>
+  <h3><strong>2. 或直接粘贴JSON内容</strong></h3>
+  <textarea id="json-textarea" placeholder="在此处粘贴JSON..."></textarea>
+  <button id="render-btn">渲染图表</button>
+  <div id="error-message"></div>
+</div>
+<div id="visualization">
+  <div id="legend">
+    <div class="legend-item"><span class="legend-swatch"
+                                   style="background-color: #555; border-color: #333;"></span><span>结构体 (Struct)</span>
+    </div>
+    <div class="legend-item"><span class="legend-swatch"
+                                   style="background-color: #2c5a94; border-color: #1a3c63;"></span><span>结构体数组</span>
+    </div>
+    <div class="legend-item"><span class="legend-swatch"
+                                   style="background-color: #a3c0e5; border-color: #6a95c9;"></span><span>基本类型数组</span>
+    </div>
+    <div class="legend-item"><span class="legend-swatch"
+                                   style="background-color: #fff; border-color: #a3c0e5;"></span><span>基本类型 (Leaf)</span>
+    </div>
+  </div>
+</div>
+<div id="tooltip"></div>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script>
+  const initialJsonData = {
+    "section_path_id_31": {
+      "name": "section_path_id_31",
+      "type": "section_type_1",
+      "size": 25395072,
+      "count": null,
+      "nested_structure": {
+        "fields": [{
+          "name": "struct_array_node",
+          "type": "struct_type_2",
+          "size": 25395072,
+          "count": 4839,
+          "nested_structure": {
+            "fields": [{
+              "name": "child_struct_1",
+              "type": "child_type_A",
+              "size": 64,
+              "nested_structure": {"fields": [{"name": "leaf_A1", "type": "int", "size": 4, "nested_structure": null}]}
+            }, {"name": "child_leaf_2", "type": "child_type_B", "size": 32, "nested_structure": null}]
+          }
+        }, {
+          "name": "basic_array_node",
+          "type": "basic_type_3",
+          "size": 1024,
+          "count": 256,
+          "nested_structure": null
+        }, {
+          "name": "simple_struct",
+          "type": "struct_type_4",
+          "size": 128,
+          "count": null,
+          "nested_structure": {"fields": [{"name": "leaf_B1", "type": "bool", "size": 1, "nested_structure": null}]}
+        }]
+      }
+    }
+  };
+  const fileInput = document.getElementById('json-file-input'), textarea = document.getElementById('json-textarea'),
+      renderBtn = document.getElementById('render-btn'), errorDiv = document.getElementById('error-message'),
+      vizContainer = document.getElementById('visualization'), tooltip = d3.select('#tooltip');
+
+  function displayError(message) {
+    errorDiv.style.display = 'block';
+    errorDiv.textContent = message;
+  }
+
+  function clearError() {
+    errorDiv.style.display = 'none';
+    errorDiv.textContent = '';
+  }
+  function transformData(originalData) {
+    const result = {
+      name: "section_all",
+      data: {
+        type: "section_all",
+        size: -1,
+        count: null,
+        offset: 0,
+        absolute_address: null 
+      }
+    }
+    const root = []
+    Object.keys(originalData).forEach(element => {
+      const rootNode = originalData[element];
+      root.push(recurse(rootNode))
+    });
+    result.children = root
+    function recurse(node) {
+      if (!node || typeof node !== 'object') return null;
+      const newNode = {
+        name: node.name || '未命名',
+        data: {
+          type: node.type,
+          size: node.size,
+          count: node.count,
+          offset: node.offset,
+          absolute_address: node.absolute_address
+        }
+      };
+      if (node.nested_structure && Array.isArray(node.nested_structure.fields)) {
+        newNode.children = node.nested_structure.fields.map(recurse).filter(Boolean);
+      }
+      return newNode;
+    }
+
+    return result;
+  }
+
+  function renderTree(jsonDataObject) {
+    clearError();
+    d3.select('#visualization svg').remove();
+
+    let data;
+    try {
+      data = transformData(jsonDataObject);
+      if (!data) throw new Error("数据转换后为空，请检查JSON结构。");
+    } catch (error) {
+      displayError(`数据结构错误: ${error.message}`);
+      return;
+    }
+
+    const width = vizContainer.clientWidth, height = vizContainer.clientHeight;
+    const tree = d3.tree().nodeSize([40, 220]);
+    const svg = d3.select("#visualization").append("svg").attr("width", width).attr("height", height);
+    const g = svg.append("g");
+    const zoom = d3.zoom().scaleExtent([0.1, 3]).on("zoom", (event) => g.attr("transform", event.transform));
+    svg.call(zoom);
+
+    const root = d3.hierarchy(data);
+    root.x0 = height / 2;
+    root.y0 = 0;
+    root.descendants().forEach((d, i) => {
+      d.id = i;
+      d._children = d.children;
+      if (d.depth > 0) d.children = null;
+    });
+
+    svg.call(zoom.transform, d3.zoomIdentity.translate(width / 5, height / 2));
+
+    update(root, root);
+
+    function update(source, rootNode) {
+      const duration = 250;
+      const treeData = tree(rootNode);
+      const nodes = treeData.descendants().reverse();
+      const links = treeData.links();
+
+      // --- FIX START: 统一定义路径生成器 ---
+      // 节点坐标(d.y, d.x)被交换使用以实现从上到下的布局
+      // 因此路径生成器也需要交换x和y
+      const pathGenerator = d3.linkVertical().x(d => d.y).y(d => d.x);
+      // --- FIX END ---
+
+      const node = g.selectAll("g.node").data(nodes, d => d.id);
+      const nodeEnter = node.enter().append("g")
+          .attr("class", "node")
+          .attr("transform", `translate(${source.y0},${source.x0})`)
+          .on("click", (event, d) => {
+            toggle(d);
+            update(d, rootNode);
+          })
+          .on('mouseover', function (event, d) {
+            tooltip.style('display', 'block');
+            const nodeData = d.data.data;
+            let content = `<strong>${d.data.name}</strong>`;
+            if (nodeData.type) content += `<br>Type: ${nodeData.type}`;
+            if (nodeData.size != null) content += `<br>Size: ${nodeData.size} bytes`;
+            tooltip.html(content);
+          })
+          .on('mousemove', function (event, d) {
+            tooltip.style('left', (event.pageX + 15) + 'px').style('top', (event.pageY - 10) + 'px');
+          })
+          .on('mouseout', function (event, d) {
+            tooltip.style('display', 'none');
+          });
+
+      nodeEnter.each(function (d) {
+        const el = d3.select(this);
+        if (d.data.data.count != null) {
+          let isStructArray = false;
+          if (d._children) {
+            isStructArray = true;
+          }
+          el.classed(isStructArray ? 'array-struct' : 'array-basic', true);
+        } else if (d._children) {
+          el.classed('struct', true);
+        } else {
+          el.classed('leaf', true);
+        }
+      });
+      nodeEnter.append("circle").attr("r", 0);
+      nodeEnter.append("text").attr("dy", "0.31em").attr("x", d => d._children ? -14 : 14).attr("text-anchor", d => d._children ? "end" : "start").text(d => d.data.name);
+      nodeEnter.filter(d => d.data.data.count != null).append("text").attr("class", "count-text").attr("dy", "-1.4em").text(d => `count: ${d.data.data.count}`);
+
+      const nodeUpdate = node.merge(nodeEnter).transition().duration(duration);
+      nodeUpdate.attr("transform", d => `translate(${d.y},${d.x})`).select("circle").attr("r", 9);
+
+      const nodeExit = node.exit().transition().duration(duration).attr("transform", `translate(${source.y},${source.x})`).remove();
+      nodeExit.select("circle").attr("r", 0);
+      nodeExit.select("text").style("fill-opacity", 0);
+
+      const link = g.selectAll("path.link").data(links, d => d.target.id);
+
+      // --- FIX START: 创建、更新、退出时使用同一个pathGenerator ---
+      const linkEnter = link.enter().insert("path", "g").attr("class", "link")
+          .attr("d", d => {
+            const o = {x: source.x0, y: source.y0};
+            return pathGenerator({source: o, target: o});
+          });
+
+      link.merge(linkEnter).transition().duration(duration).attr("d", pathGenerator);
+
+      link.exit().transition().duration(duration)
+          .attr("d", d => {
+            const o = {x: source.x, y: source.y};
+            return pathGenerator({source: o, target: o});
+          }).remove();
+      // --- FIX END ---
+
+      nodes.forEach(d => {
+        d.x0 = d.x;
+        d.y0 = d.y;
+      });
+    }
+
+    function toggle(d) {
+      if (d.children) {
+        d._children = d.children;
+        d.children = null;
+      } else {
+        d.children = d._children;
+        d._children = null;
+      }
+    }
+  }
+
+  fileInput.addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = JSON.parse(e.target.result);
+        textarea.value = JSON.stringify(data, null, 2);
+        renderTree(data);
+      } catch (error) {
+        displayError(`无效的JSON文件: ${error.message}`);
+      }
+    };
+    reader.onerror = () => {
+      displayError('读取文件时出错。');
+    };
+    reader.readAsText(file);
+  });
+  renderBtn.addEventListener('click', () => {
+    const jsonString = textarea.value;
+    if (!jsonString.trim()) {
+      displayError('输入框内容为空。');
+      return;
+    }
+    try {
+      const data = JSON.parse(jsonString);
+      renderTree(data);
+    } catch (error) {
+      displayError(`输入框中的JSON格式无效: ${error.message}`);
+    }
+  });
+  window.addEventListener('DOMContentLoaded', () => {
+    textarea.value = JSON.stringify(initialJsonData, null, 2);
+    renderTree(initialJsonData);
+  });
+</script>
+</body>
+</html>
