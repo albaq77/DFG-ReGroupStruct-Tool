@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import os
 import sys
 import json
 import logging
@@ -144,7 +143,7 @@ class IntegratedPipeline:
             self.logger.error(f"步骤3失败: {e}")
             return False
             
-    def step4_struct_array_dfg(self) -> Dict[str, str]:
+    def step4_struct_array_dfg(self, top_k: int = 10, top_n: int = 40) -> Dict[str, Dict[str, str]]:
         """步骤4: 生成结构数组DFG"""
         self.logger.info("=== 步骤4: 生成结构数组DFG ===")
         try:
@@ -156,20 +155,22 @@ class IntegratedPipeline:
             pattern_data = parse_json_file(str(pattern_file))
             path_size = parse_json_file(str(path_size_file))
             
-            graphs = generator.generate_all_graphs(pattern_data, path_size)
+            graphs = generator.generate_all_graphs(pattern_data, path_size, top_k, top_n)
             
             # 保存所有图文件
             dot_files = {}
-            for struct_var, graph_dot in graphs.items():
-                safe_filename = re.sub(r'[^\w\-_.]', '_', struct_var)
-                output_path = self.base_output_dir / "pattern-dot" / f"{safe_filename}.dot"
-                output_path.parent.mkdir(parents=True, exist_ok=True)
+
+            for struct_var, thread_graphs in graphs.items():
+                safe_struct_name = re.sub(r'[^\w\-_.]', '_', struct_var)
+                for thread_id, graph_dot in thread_graphs.items():
+                    safe_thread_id = re.sub(r'[^\w\-_.]', '_', thread_id)
+                    output_path = self.base_output_dir / "pattern-dot" / f"{safe_struct_name}" / f"{safe_thread_id}.dot"
+                    output_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(output_path, 'w', encoding='utf-8') as f:
+                        f.write(graph_dot)
+                dot_files[struct_var] = str(self.base_output_dir / "pattern-dot" / f"{safe_struct_name}")
                 
-                with open(output_path, 'w', encoding='utf-8') as f:
-                    f.write(graph_dot)
-                dot_files[struct_var] = str(output_path)
-                
-            self.logger.info(f"步骤4完成，生成了{len(graphs)}个DOT文件")
+            self.logger.info(f"步骤4完成，生成了{len(graphs)}个变量的DOT文件")
             export_to_file(dot_files, str(self.base_output_dir / "pattern-dot" / "dot_files.json"))
             return dot_files
             
@@ -373,7 +374,7 @@ class IntegratedPipeline:
             return False
             
     def run_pipeline(self, input_csv_path: str, section_json_path: str, 
-                    window_size: int = 10, top_k: int = 5, repalce_address: bool = False, step: bool = 0) -> bool:
+                    window_size: int = 10, top_k: int = 10, top_n: int = 40, repalce_address: bool = False, step: int = 0) -> bool:
         """运行完整流程"""
         self.logger.info("开始执行集成化数据流图分析流程")
         
@@ -390,7 +391,7 @@ class IntegratedPipeline:
                     return False
             # 步骤4: 生成DFG
             if step < 4:
-                dot_files = self.step4_struct_array_dfg()
+                dot_files = self.step4_struct_array_dfg(top_k, top_n)
                 if not dot_files:
                     return False
                 
@@ -425,6 +426,7 @@ def main():
     parser.add_argument('section_json', help='数据段 JSON文件路径') 
     parser.add_argument('--window_size', '-w', type=int, default=10, help='窗口大小')
     parser.add_argument('--top_k', '-k', type=int, default=5, help='选择前K个边数最多的图')
+    parser.add_argument('--top_n', '-n', type=int, default=40, help='每个变量处理访存数量前n的线程')
     parser.add_argument('--output_dir', '-o', default='./output', help='输出目录')
     parser.add_argument('--repalce_address', '-r', type=bool, default=False, help='替换原始Trace地址')
     parser.add_argument('--step', '-s', type=int, default=0, help='跳过前几个步骤')
@@ -438,6 +440,7 @@ def main():
         section_json_path=args.section_json,
         window_size=args.window_size,
         top_k=args.top_k,
+        top_n=args.top_n,
         repalce_address=args.repalce_address,
         step=args.step
     )

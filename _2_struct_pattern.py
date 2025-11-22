@@ -371,14 +371,14 @@ class LoopPatternDetector:
         Returns:
             (pattern_stats, index_stats): 模式统计和索引统计
         """
-        pattern_stats = defaultdict(lambda: {
-            'indices': [],  # 改为列表，保持顺序
+        pattern_stats = defaultdict(lambda: defaultdict(lambda: {
+            'indices': [],
             'jobs': [],
             'functions': [],
             'threads': [],
-            'total_occurrences': 0,
-        })
-        
+            'total_occurrences': 0
+        }.copy()))
+                
         for job_id, job_data in results.items():
             for func_id, func_data in job_data.items():
                 # 检查是否为新结构（有线程层）
@@ -391,75 +391,93 @@ class LoopPatternDetector:
                                     pattern_key = tuple(pattern_info['pattern'])
                                     
                                     # 收集信息
-                                    pattern_stats[pattern_key]['indices'].append(index)
+                                    pattern_stats[thread_id][pattern_key]['indices'].append(index)
                                     
-                                    if job_id not in pattern_stats[pattern_key]['jobs']:
-                                        pattern_stats[pattern_key]['jobs'].append(job_id)
+                                    if job_id not in pattern_stats[thread_id][pattern_key]['jobs']:
+                                        pattern_stats[thread_id][pattern_key]['jobs'].append(job_id)
                                     
-                                    if func_id not in pattern_stats[pattern_key]['functions']:
-                                        pattern_stats[pattern_key]['functions'].append(func_id)
+                                    if func_id not in pattern_stats[thread_id][pattern_key]['functions']:
+                                        pattern_stats[thread_id][pattern_key]['functions'].append(func_id)
                                     
-                                    if thread_id not in pattern_stats[pattern_key]['threads']:
-                                        pattern_stats[pattern_key]['threads'].append(thread_id)
+                                    if thread_id not in pattern_stats[thread_id][pattern_key]['threads']:
+                                        pattern_stats[thread_id][pattern_key]['threads'].append(thread_id)
                                     
-                                    pattern_stats[pattern_key]['total_occurrences'] += pattern_info['frequency']
+                                    pattern_stats[thread_id][pattern_key]['total_occurrences'] += pattern_info['frequency']
                 else:
                     # 旧结构或混合结构：job -> func -> patterns
                     for index, patterns in func_data.items():
                         for pattern_info in patterns:
                             pattern_key = tuple(pattern_info['pattern'])
                             
-                            pattern_stats[pattern_key]['indices'].append(index)
+                            pattern_stats[thread_id][pattern_key]['indices'].append(index)
                             
-                            if job_id not in pattern_stats[pattern_key]['jobs']:
-                                pattern_stats[pattern_key]['jobs'].append(job_id)
+                            if job_id not in pattern_stats[thread_id][pattern_key]['jobs']:
+                                pattern_stats[thread_id][pattern_key]['jobs'].append(job_id)
                             
-                            if func_id not in pattern_stats[pattern_key]['functions']:
-                                pattern_stats[pattern_key]['functions'].append(func_id)
+                            if func_id not in pattern_stats[thread_id][pattern_key]['functions']:
+                                pattern_stats[thread_id][pattern_key]['functions'].append(func_id)
                             
-                            pattern_stats[pattern_key]['total_occurrences'] += pattern_info['frequency']
+                            pattern_stats[thread_id][pattern_key]['total_occurrences'] += pattern_info['frequency']
         
-        # 计算总的出现次数用于比例计算
-        total_pattern_occurrences = sum(stats['total_occurrences'] for stats in pattern_stats.values())
+        # 汇总所有thread的统计，用于计算总的比例
+        total_pattern_occurrences = 0
+        for thread_stats in pattern_stats.values():
+            for stats in thread_stats.values():
+                total_pattern_occurrences += stats['total_occurrences']
         
         # 转换为最终格式
         final_pattern_stats = {}
-        path_vars = defaultdict(lambda: {'count': 0, 'ratio': 0})
-        
-        for pattern_tuple, stats in pattern_stats.items():
-            pattern_list = list(pattern_tuple)
-            pattern_ratio = stats['total_occurrences'] / total_pattern_occurrences if total_pattern_occurrences > 0 else 0
-            
-            if len(pattern_list) > 0:
-                prefix = self.extract_path_prefix(pattern_list[0])
-                if prefix:
-                    path_vars[prefix]['count'] += stats['total_occurrences']
-            
-            final_pattern_stats[str(pattern_list)] = {
-                'pattern': pattern_list,
-                'indices': stats['indices'],
-                'jobs': sorted(stats['jobs']),
-                'functions': sorted(stats['functions']),
-                'threads': sorted(stats['threads']) if stats['threads'] else [],
-                'total_occurrences': stats['total_occurrences'],
-                'occurrence_ratio': round(pattern_ratio, 4)
-            }
-        
-        final_pattern_stats["total_count"] = {
-            'total_occurrences': total_pattern_occurrences,
-            'occurrence_ratio': 1
-        }
-        
-        # 按total_occurrences降序排序
-        final_pattern_stats = dict(sorted(final_pattern_stats.items(), 
-                                        key=lambda x: x[1]['total_occurrences'], 
-                                        reverse=True))
+        path_vars = defaultdict(lambda: {'count': 0, 'ratio': 0.0})
 
+        for thread_id, thread_patterns in pattern_stats.items():
+            final_pattern_stats[thread_id] = {}
+            # 计算该thread的总出现次数
+            thread_total = sum(stats['total_occurrences'] for stats in thread_patterns.values())
+        
+            for pattern_tuple, stats in thread_patterns.items():
+                pattern_list = list(pattern_tuple)
+                pattern_ratio = stats['total_occurrences'] / total_pattern_occurrences if total_pattern_occurrences > 0 else 0
+                thread_ratio = stats['total_occurrences'] / thread_total if thread_total > 0 else 0
+                
+                if len(pattern_list) > 0:
+                    prefix = self.extract_path_prefix(pattern_list[0])
+                    if prefix:
+                        path_vars[prefix]['count'] += stats['total_occurrences']
+                
+                final_pattern_stats[thread_id][str(pattern_list)] = {
+                    'pattern': pattern_list,
+                    'indices': stats['indices'],
+                    'jobs': sorted(stats['jobs']),
+                    'functions': sorted(stats['functions']),
+                    'threads': sorted(stats['threads']) if stats['threads'] else [],
+                    'total_occurrences': stats['total_occurrences'],
+                    'occurrence_ratio': round(pattern_ratio, 4),
+                    'thread_ratio': round(thread_ratio, 4) 
+                }
+            
+            final_pattern_stats[thread_id]["total_count"] = {
+                'total_occurrences': thread_total,
+                'occurrence_ratio': round(thread_total / total_pattern_occurrences, 4) if total_pattern_occurrences > 0 else 0,
+                'pattern_count': len(thread_patterns)
+            }
+            
+            # 按total_occurrences降序排序
+            final_pattern_stats[thread_id] = dict(sorted(final_pattern_stats[thread_id].items(), 
+                                            key=lambda x: x[1]['total_occurrences'], 
+                                            reverse=True))
+        # 添加全局统计
+        final_pattern_stats["global_summary"] = {
+            'total_occurrences': total_pattern_occurrences,
+            'occurrence_ratio': 1,
+            'thread_count': len(pattern_stats),
+            'total_pattern_count': sum(len(tp) for tp in pattern_stats.values())
+        }
+    
         for prefix, var in path_vars.items():
             ratio = var['count'] / total_pattern_occurrences if total_pattern_occurrences > 0 else 0
             path_vars[prefix]['ratio'] = round(ratio, 4)
-        
-        return final_pattern_stats, path_vars
+            
+        return final_pattern_stats, dict(path_vars)
 
     def run_complete_analysis(self, json_file: str, 
                             pattern_output_file: str = "pattern_statistics.json",
