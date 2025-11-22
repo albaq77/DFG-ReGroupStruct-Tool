@@ -234,5 +234,5 @@ def main():
         raise
 
 
-if __name__ == "__main__":  # 修复了这里的语法错误
+if __name__ == "__main__": 
     main()
