@@ -35,9 +35,9 @@ def load_address_mapping(map_file_path):
                     new_addr = parts[1].strip()
                     address_map[old_addr] = new_addr
                 
-                # 每100万行打印一次进度
-                if line_num % 1000000 == 0:
-                    print(f"已处理 {line_num:,} 行映射")
+                # # 每100万行打印一次进度
+                # if line_num % 1000000 == 0:
+                #     print(f"已处理 {line_num:,} 行映射")
     
     except FileNotFoundError:
         print(f"映射文件未找到: {map_file_path}")
