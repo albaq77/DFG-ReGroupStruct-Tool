@@ -1,6 +1,8 @@
 import re
 import networkx as nx
 import pydot
+import os
+import pickle
 
 
 def parse_dot_to_networkx(file_path, n):
@@ -29,6 +31,7 @@ def parse_dot_to_networkx(file_path, n):
     for node in dot_graph.get_nodes():
         node_name = node.get_name().strip('"')
         label = node.get("label")
+        type = node.get("type")
 
         # 提取结构体名称
         struct_match = struct_pattern.search(label)
@@ -39,7 +42,7 @@ def parse_dot_to_networkx(file_path, n):
 
         # 添加节点到图并设置size属性
         size = int(node.get("size").strip('"'))
-        G.add_node(node_name, size=size, struct=struct_name, label=label, name=node_name)
+        G.add_node(node_name, size=size, type=type, struct=struct_name, label=label, name=node_name)
 
     # 边处理：根据结构体关系调整权重
     for edge in dot_graph.get_edges():
@@ -58,21 +61,34 @@ def parse_dot_to_networkx(file_path, n):
         G.add_edge(src, dst, weight=weight)
         
     # 将字符串节点名转换为整数，同时以 0 为起点
-    mapping = {n: int(n) - 1 for n in G.nodes}
+    mapping = {n: str(int(n) - 1) for n in G.nodes}
     G = nx.relabel_nodes(G, mapping, copy=True)
 
     return G
 
 if __name__ == "__main__":
-    # 设置你的 .dot 文件路径 和 权重乘数 n
-    file_path = "D:\\graduate\\benchmark\\HuaWei\\new_job_10_variable_access_graph.dot"  # 替换为你的实际文件路径
-    n = 1.2  # 同一结构体内部边的权重乘数
+    # # 设置你的 .dot 文件路径 和 权重乘数 n
+    # file_path = "D:\\graduate\\benchmark\\HuaWei\\new_job_10_variable_access_graph.dot"  # 替换为你的实际文件路径
+    # n = 1.2  # 同一结构体内部边的权重乘数
 
-    # 解析 DOT 文件构建图
-    G = parse_dot_to_networkx(file_path, n)
+    # # 解析 DOT 文件构建图
+    # G = parse_dot_to_networkx(file_path, n)
+    # G.dump()
 
-    # 打印节点及 size 属性
-    print("Nodes and their sizes:")
-    for node in G.nodes:
-        size = G.nodes[node].get('size', 'N/A')
-        print(f"{node} {G.nodes[node].get('label', 'N/A')} {G.nodes[node].get('name')} {size} ")
+    folder_path = "D:\\graduate\\codeProgram\\HUAWEIProject\\DFG-ReGroupStruct-Tool\\output\\pattern-dot\\section_path_id_31.path_id_31"
+    n = 1.2
+    pkl_folder_path = f"{folder_path}\\pkl"
+    # for filename in os.listdir(folder_path):
+    #     file_path = os.path.join(folder_path, filename)
+    #     pkl_path = os.path.join(pkl_folder_path, f"{filename}.pkl")
+    #     G = parse_dot_to_networkx(file_path, n)
+    #     with open(pkl_path, "wb") as f:
+    #         pickle.dump(G, f)
+
+    pkl_path = os.path.join(pkl_folder_path, "0.dot.pkl")
+    # 打开文件并加载
+    with open(pkl_path, 'rb') as f:  # 'rb'表示以二进制方式读取
+        G = pickle.load(f)
+    G = G.subgraph(i for i in list(G.nodes) if G.nodes[i]['type'] == 'v')
+    weight_var = sum(d['weight'] for u, v, d in G.edges(data=True))
+    print(weight_var)

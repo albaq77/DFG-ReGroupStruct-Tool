@@ -250,7 +250,7 @@ class StructDataFlowGraphGenerator:
             # 尝试从size_data中获取大小信息
             full_path = f"{struct_var}.{node}"
             size = size_data.get(full_path, 0)
-            dot_lines.append(f'  {node_id} [label="{node}", size="{size}", color=blue, shape=record];')
+            dot_lines.append(f'  {node_id} [label="{node}", size="{size}", type=v, color=blue, shape=record];')
         
         # 添加边定义
         edge_weights = Counter()

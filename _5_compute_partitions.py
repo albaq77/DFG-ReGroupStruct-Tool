@@ -1,11 +1,10 @@
 import networkx as nx
-from typing import List, Dict, Optional, Tuple
-import numpy as np
+from typing import List
 from collections import defaultdict
 from ortools.sat.python import cp_model
 import time
 from tqdm import tqdm
-from typing import List, Dict, Set, Tuple
+from typing import List, Set
 from collections import defaultdict
 from parse_dot import parse_dot_to_networkx
 from padding_cal import fill_align_num
