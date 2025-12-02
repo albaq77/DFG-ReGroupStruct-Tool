@@ -137,7 +137,7 @@ class MultiThreadPartitionProcessor:
             return None
 
     def process_single_thread_partition(self, struct_var: str, thread_id: str, 
-                                        pkl_path: Path, dot_path: Path) -> bool:
+                                        pkl_path: Path, dot_path: Path, df_data) -> bool:
         """处理单个线程的分区文件"""
         self.logger.info(f"=== 处理 {struct_var} - Thread {thread_id} ===")
         
@@ -185,6 +185,13 @@ class MultiThreadPartitionProcessor:
                     return False
             else:
                 self.logger.info(f"[S{STEP_REPLACE_ADDRESS_MAP}] 跳过替换地址映射步骤")
+
+            if STEP_PARSE_ADDRESS_REPLACE in self.steps_to_run:
+                if not self.step9_single_parse_address_replace(df_data, thread_dir):
+                    return False
+            else:
+                self.logger.info(f"[S{STEP_PARSE_ADDRESS_REPLACE}] 跳过地址替换步骤")
+        
             
             self.logger.info(f"{struct_var} - Thread {thread_id} 处理完成")
             return True
@@ -312,6 +319,49 @@ class MultiThreadPartitionProcessor:
             self.logger.error(f"[S{STEP_REPLACE_ADDRESS_MAP}] 步骤8失败: {e}")
             traceback.print_exc()
             return False
+        
+    def step9_single_parse_address_replace(self, df_data, thread_dir: Path) -> bool:
+        """步骤9: 地址替换（可选）"""
+        self.logger.info(f"=== [S{STEP_PARSE_ADDRESS_REPLACE}] 步骤9: 地址替换 ===")
+        if STEP_PARSE_ADDRESS_REPLACE not in self.steps_to_run:
+            self.logger.info(f"[S{STEP_PARSE_ADDRESS_REPLACE}] 跳过地址替换步骤")
+            return True
+
+        try:
+            if df_data is None:
+                self.logger.warning("无法读取CSV文件，跳过地址替换步骤")
+                return True
+            
+            map_file = thread_dir / "nested_fields_address_map.txt"
+            output_file = thread_dir / "address_replaced.csv"
+                
+            if not map_file.exists():
+                self.logger.warning(f"跳过 {thread_dir.name}：未找到映射文件 {map_file.name}")
+                
+            if output_file.exists():
+                self.logger.info(f"跳过 {thread_dir.name}：结果文件 {output_file.name} 已存在")
+
+            data_size_mb = df_data.memory_usage(deep=True).sum() / (1024 * 1024)
+            use_chunked = data_size_mb > 500
+            
+            result_df = process_address_replacement(
+                df_data,
+                str(map_file),
+                str(output_file),
+                address_column='address',
+                use_chunked=use_chunked
+            )
+            
+            if result_df is not None:
+                self.logger.info(f"{thread_dir.name} 地址替换完成，结果保存在 {output_file.name}")
+
+            self._cleanup_intermediate_files(thread_dir)
+
+            return True
+        except Exception as e:
+            self.logger.error(f"[S{STEP_PARSE_ADDRESS_REPLACE}] 步骤9失败: {e}")
+            traceback.print_exc()
+            return False
 
     def step9_parse_address_replace(self, input_csv_path: str, thread_dirs: List[Path]) -> bool:
         """步骤9: 地址替换（可选）"""
@@ -386,6 +436,7 @@ class MultiThreadPartitionProcessor:
             
             # 处理每个pkl文件
             thread_dirs = []
+            df_data = read_csv_data(input_csv_path)
             for pkl_file in pkl_files:
                 thread_id = pkl_file.stem
                 
@@ -394,14 +445,14 @@ class MultiThreadPartitionProcessor:
                     self.logger.warning(f"未找到对应的dot文件: {dot_file}")
                     continue
                 
-                if self.process_single_thread_partition(struct_var, thread_id, pkl_file, dot_file):
+                if self.process_single_thread_partition(struct_var, thread_id, pkl_file, dot_file, df_data):
                     # 只有成功处理的线程目录才用于步骤9
                     thread_dir = self.base_output_dir / "nested-fields" / struct_var / f"thread_{thread_id}"
                     thread_dirs.append(thread_dir)
             
-            # 步骤9: 地址替换（可选）- 这是一个聚合步骤
-            if replace_address and input_csv_path:
-                self.step9_parse_address_replace(input_csv_path, thread_dirs)
+            # # 步骤9: 地址替换（可选）- 这是一个聚合步骤
+            # if replace_address and input_csv_path:
+            #     self.step9_parse_address_replace(input_csv_path, thread_dirs)
             
             self.logger.info(f"结构体 {struct_var} 处理完成！")
             self.logger.info(f"成功处理了 {len(thread_dirs)} 个线程分区")
@@ -455,12 +506,14 @@ def main():
     parser.add_argument('--steps', '-s', default='6-9', type=parse_steps, 
                         help=f'要执行的步骤，支持逗号分隔(如: 6,8)或范围(如: 6-9)。有效步骤: 6, 7, 8, 9. 默认: 6-9')
     
+
+    args = parser.parse_args()
     # 在实际命令行执行时，应删除以下行
-    args = parser.parse_args(['section_path_id_31.path_id_31', 
-                              'D:\\graduate\\codeProgram\\HUAWEIProject\\DFG-ReGroupStruct-Tool\\output\\pattern-dot\\section_path_id_31.path_id_31\\pkl-thread',
-                              '-i', 'D:\\graduate\\benchmark\\HuaWei3\\desensitized_v3_removed.csv',
-                              '-s', '6-9' # 例如，如果步骤7和8已经完成，可以设置为 '6,9' 或 '6-6,9-9'
-                              ]) 
+    # args = parser.parse_args(['section_path_id_31.path_id_31', 
+    #                           'D:\\graduate\\codeProgram\\HUAWEIProject\\DFG-ReGroupStruct-Tool\\output\\pattern-dot\\section_path_id_31.path_id_31\\pkl-thread',
+    #                           '-i', 'D:\\graduate\\benchmark\\HuaWei3\\desensitized_v3_removed.csv',
+    #                           '-s', '6-9' # 例如，如果步骤7和8已经完成，可以设置为 '6,9' 或 '6-6,9-9'
+    #                           ]) 
     
     # 验证pkl目录
     pkl_dir = Path(args.pkl_dir)

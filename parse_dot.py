@@ -77,7 +77,7 @@ if __name__ == "__main__":
 
     folder_path = "D:\\graduate\\codeProgram\\HUAWEIProject\\DFG-ReGroupStruct-Tool\\output\\pattern-dot\\section_path_id_31.path_id_31"
     n = 1.2
-    pkl_folder_path = f"{folder_path}\\pkl"
+    pkl_folder_path = f"{folder_path}\\pkl-mutli-thread"
     # for filename in os.listdir(folder_path):
     #     file_path = os.path.join(folder_path, filename)
     #     pkl_path = os.path.join(pkl_folder_path, f"{filename}.pkl")
@@ -85,7 +85,7 @@ if __name__ == "__main__":
     #     with open(pkl_path, "wb") as f:
     #         pickle.dump(G, f)
 
-    pkl_path = os.path.join(pkl_folder_path, "0.dot.pkl")
+    pkl_path = os.path.join(pkl_folder_path, "0.pkl")
     # 打开文件并加载
     with open(pkl_path, 'rb') as f:  # 'rb'表示以二进制方式读取
         G = pickle.load(f)
