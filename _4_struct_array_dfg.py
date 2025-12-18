@@ -101,7 +101,7 @@ class StructDataFlowGraphGenerator:
         # 添加节点定义
         for node in sorted(nodes):
             node_id = self.get_node_id(node)
-            dot_lines.append(f'  {node_id} [label="{node}", size="{size_data.get(struct_var + "." + node, 0)}", type=v, color=blue, shape=record];')
+            dot_lines.append(f'  {node_id} [label="{node}", size="{size_data.get(struct_var + "." + node, 0)}", color=blue, shape=record];')
         
         # 添加边定义
         edge_weights = Counter()

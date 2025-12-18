@@ -71,7 +71,7 @@ def extract_and_split(input_file, target_vars, top_n_list, output_dir):
                 continue
 
             extracted_df = extracted_df.drop(columns=['root_var'])
-            total_dir = os.path.join(target_dir, "a_total")
+            total_dir = os.path.join(target_dir, "total")
             if not os.path.exists(total_dir):
                 os.makedirs(total_dir)
             
