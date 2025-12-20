@@ -29,6 +29,7 @@ def parse_dot_to_networkx(file_path, n):
     for node in dot_graph.get_nodes():
         node_name = node.get_name().strip('"')
         label = node.get("label")
+        type = node.get("type")
 
         # 提取结构体名称
         struct_match = struct_pattern.search(label)
@@ -39,7 +40,7 @@ def parse_dot_to_networkx(file_path, n):
 
         # 添加节点到图并设置size属性
         size = int(node.get("size").strip('"'))
-        G.add_node(node_name, size=size, struct=struct_name, label=label, name=node_name)
+        G.add_node(node_name, size=size, struct=struct_name, label=label, type=type, name=node_name)
 
     # 边处理：根据结构体关系调整权重
     for edge in dot_graph.get_edges():

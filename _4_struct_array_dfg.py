@@ -1,149 +1,124 @@
-from output_file import parse_json_file, mkdir_outpath
+import json
 import re
 from collections import defaultdict, Counter
-import networkx as nx
-from typing import Dict, List, Tuple, Set
+from typing import Dict, List, Tuple
 
 class StructDataFlowGraphGenerator:
     def __init__(self):
-        self.node_counter = 0
+        # 全局节点映射表: {struct_var_name: {field_path: node_id}}
+        # 保证在处理同一组 Top-N 时，Total 和 Phase 共享同一套 ID
         self.node_mapping = {}
-        
+
     def parse_path(self, path: str) -> Tuple[str, int, str]:
-        """
-        解析路径，返回结构体变量名、INDEX层数、字段路径
-        例: "section_path_id_278.path_id_278[INDEX].path_id_200.path_id_202"
-        返回: ("section_path_id_278.path_id_278", 1, "path_id_200.path_id_202")
-        """
-        # 计算INDEX的数量
+        # 逻辑保持不变
         index_count = path.count('[INDEX]')
-        
         last_index_pos = path.rfind('[INDEX]')
-        if last_index_pos == -1:
-            # 没有INDEX，整个路径都是结构体变量名
-            return path, 0, ""
-            
+        if last_index_pos == -1: return path, 0, ""
         struct_var = path[:last_index_pos]
-        field_path = path[last_index_pos + 7:]  # 7是"[INDEX]"的长度
-        if field_path.startswith('.'):
-            field_path = field_path[1:]
-            
+        field_path = path[last_index_pos + 7:].lstrip('.')
         return struct_var, index_count, field_path
-    
-    def get_node_id(self, node_name: str) -> int:
-        """获取或创建节点ID"""
-        if node_name not in self.node_mapping:
-            self.node_mapping[node_name] = self.node_counter
-            self.node_counter += 1
-        return self.node_mapping[node_name]
-    
-    def group_patterns_by_struct(self, data: Dict) -> Dict[str, List]:
-        """按结构体变量名分组patterns"""
-        struct_groups = defaultdict(list)
+
+    def get_node_id(self, struct_var: str, field: str, is_total: bool) -> int:
+        """
+        获取节点ID。
+        如果是 Total 模式，允许创建新ID。
+        如果是 Phase 模式，只查表，查不到则返回 -1 (理论上不应发生，因为Total是全集)
+        """
+        if struct_var not in self.node_mapping:
+            self.node_mapping[struct_var] = {}
         
-        for key, value in data.items():
-            patterns = value.get('pattern', None)
-            if patterns == None:
-                continue
-            total_occurrences = value['total_occurrences']
-            
-            # 解析每个pattern中的路径
-            parsed_patterns = []
-            for pattern in patterns:
-                struct_var, index_count, field_path = self.parse_path(pattern)
-                parsed_patterns.append((struct_var, index_count, field_path, pattern))
-            
-            # 按结构体变量名和INDEX层数分组
-            struct_index_groups = defaultdict(list)
-            for struct_var, index_count, field_path, original_path in parsed_patterns:
-                struct_index_groups[(struct_var, index_count)].append((field_path, original_path))
-            
-            # 为每个结构体变量创建条目
-            for (struct_var, index_count), paths in struct_index_groups.items():
-                struct_groups[struct_var].append({
-                    'index_count': index_count,
-                    'field_paths': [path[0] for path in paths],
-                    'original_paths': [path[1] for path in paths],
-                    'total_occurrences': total_occurrences
-                })
+        mapping = self.node_mapping[struct_var]
         
-        return dict(struct_groups)
-    
-    def generate_graph_for_struct(self, struct_var: str, patterns: List[Dict], size_data: Dict) -> str:
-        """为单个结构体变量生成图"""
-        self.node_mapping.clear()
-        self.node_counter = 1
-        
-        # 收集所有节点和边
-        nodes = set()
-        edges = []
-        
-        for pattern_data in patterns:
-            field_paths = pattern_data['field_paths']
-            total_occurrences = pattern_data['total_occurrences']
-            
-            # 添加节点
-            for field_path in field_paths:
-                if field_path:  # 非空字段路径
-                    nodes.add(field_path)
-            
-            # 在同一pattern中的字段之间创建边（全连接）
-            valid_fields = [f for f in field_paths if f]
-            for i in range(len(valid_fields)):
-                for j in range(i + 1, len(valid_fields)):
-                    edges.append((valid_fields[i], valid_fields[j], total_occurrences))
-        
-        # 生成DOT格式的图
-        dot_lines = [f'strict digraph "{struct_var}" {{']
-        dot_lines.append(f'  label="{struct_var}";')
-        dot_lines.append('  rankdir=LR;')
-        
-        # 添加节点定义
-        for node in sorted(nodes):
-            node_id = self.get_node_id(node)
-            dot_lines.append(f'  {node_id} [label="{node}", size="{size_data.get(struct_var + "." + node, 0)}", color=blue, shape=record];')
-        
-        # 添加边定义
-        edge_weights = Counter()
-        for src, dst, weight in edges:
-            src_id = self.get_node_id(src)
-            dst_id = self.get_node_id(dst)
-            # 确保边的方向一致（较小的ID指向较大的ID）
-            if src_id > dst_id:
-                src_id, dst_id = dst_id, src_id
-            edge_weights[(src_id, dst_id)] += weight
-        
-        for (src_id, dst_id), weight in sorted(edge_weights.items(), key=lambda x:x[1], reverse=True):
-            dot_lines.append(f'  {src_id} -> {dst_id} [label="weight={weight}", weight={weight}];')
-        
-        dot_lines.append('}')
-        return '\n'.join(dot_lines)
-    
-    def generate_all_graphs(self, data: Dict, size_data: Dict) -> Dict[str, str]:
-        """为所有结构体变量生成图"""
-        struct_groups = self.group_patterns_by_struct(data)
+        if field not in mapping:
+            if is_total:
+                # 只有 Total 允许定义新节点，ID 从 1 开始 (符合 DOT 习惯，或者从0开始)
+                mapping[field] = len(mapping) + 1 
+            else:
+                return -1 # Phase 中出现了 Total 没见过的变量，忽略或报错
+        return mapping[field]
+
+    def generate_all_graphs(self, data: Dict, size_data: Dict, is_total: bool = False) -> Dict[str, str]:
+        struct_groups = self._group_data(data)
         graphs = {}
-        
-        for struct_var, patterns in struct_groups.items():
-            graph_dot = self.generate_graph_for_struct(struct_var, patterns, size_data)
-            graphs[struct_var] = graph_dot
+
+        # 1. 如果是 Total 模式，先遍历所有 pattern 建立完整的 node_mapping
+        if is_total:
+            for struct_var, pattern_list in struct_groups.items():
+                if struct_var not in self.node_mapping: self.node_mapping[struct_var] = {}
+                # 收集该结构体下所有出现的字段
+                all_fields = set()
+                for p in pattern_list:
+                    for f in p['field_paths']:
+                        if f: all_fields.add(f)
+                # 排序以保证 ID 分配确定性
+                for field in sorted(list(all_fields)):
+                    if field not in self.node_mapping[struct_var]:
+                        self.node_mapping[struct_var][field] = len(self.node_mapping[struct_var]) + 1
+
+        # 2. 生成图
+        for struct_var, pattern_list in struct_groups.items():
+            # 如果是 Phase 模式且该结构体在 Total 中未出现，则跳过
+            if not is_total and struct_var not in self.node_mapping:
+                continue
+
+            # 获取该结构体的全局映射（基准）
+            global_map = self.node_mapping.get(struct_var, {})
+            if not global_map: continue
+
+            dot_lines = [f'strict digraph "{struct_var}" {{', f'  label="{struct_var}";', '  rankdir=LR;']
+
+            # --- 关键点：渲染所有节点（包括孤立节点）---
+            # 无论当前 Phase 是否访问了该字段，只要 Total 里有，就必须画出来，以保持 ID 一致
+            current_phase_fields = set()
+            for p in pattern_list:
+                for f in p['field_paths']: current_phase_fields.add(f)
+
+            # 按 ID 顺序输出节点定义
+            sorted_nodes = sorted(global_map.items(), key=lambda x: x[1])
+            for field, n_id in sorted_nodes:
+                size = size_data.get(f"{struct_var}.{field}", 0)
+                
+                # 可选：如果当前 phase 没访问，可以用灰色表示，方便调试
+                color = "blue" if field in current_phase_fields else "lightgray"
+                dot_lines.append(f'  {n_id} [label="{field}", size="{size}", color={color}, type=v, shape=record];')
+
+            # --- 渲染边 ---
+            edge_weights = Counter()
+            for p in pattern_list:
+                f = p['field_paths']
+                occ = p['total_occurrences']
+                valid_f = [x for x in f if x and x in global_map]
+                for i in range(len(valid_f)):
+                    for j in range(i + 1, len(valid_f)):
+                        s_id, d_id = global_map[valid_f[i]], global_map[valid_f[j]]
+                        if s_id > d_id: s_id, d_id = d_id, s_id
+                        edge_weights[(s_id, d_id)] += occ
+
+            for (s, d), w in edge_weights.items():
+                dot_lines.append(f'  {s} -> {d} [label="weight={w}", weight={w}];')
+
+            dot_lines.append('}')
+            graphs[struct_var] = '\n'.join(dot_lines)
             
         return graphs
 
-# 使用示例
-if __name__ == "__main__":
-    generator = StructDataFlowGraphGenerator()
-    file_path = "./output/pattern/pattern_statistics.json"
-    path_size_path = "./output/path_size.json"
-    pattern_data = parse_json_file(file_path)
-    path_size = parse_json_file(path_size_path)
-    graphs = generator.generate_all_graphs(pattern_data, path_size)
-    
-    # 也可以保存到文件
-    for struct_var, graph_dot in graphs.items():
-        safe_filename = re.sub(r'[^\w\-_.]', '_', struct_var)
-        output_path = f'./output/pattern-dot/{safe_filename}.dot'
-        mkdir_outpath(output_path)
-        with open(output_path, 'w', encoding='utf-8') as f:
-            f.write(graph_dot)
-        print(f"图已保存到文件: {safe_filename}.dot")
+    def _group_data(self, data):
+        # 辅助函数：解析原始 JSON data 为中间结构
+        groups = defaultdict(list)
+        for key, value in data.items():
+            patterns = value.get('pattern', [])
+            if not patterns: continue
+            # 简化逻辑：这里假设同一 entry 下的所有 pattern 属于同一结构体
+            # 实际需解析 pattern 路径
+            for p_path in patterns:
+                struct_var, index_count, field = self.parse_path(p_path)
+                if index_count > 1:
+                    continue
+                # 收集该 entry 下的所有字段
+                fields = [self.parse_path(p)[2] for p in patterns if self.parse_path(p)[1] == 1 and self.parse_path(p)[2]]
+                groups[struct_var].append({
+                    'field_paths': fields,
+                    'total_occurrences': value['total_occurrences']
+                })
+                break # 同一组 pattern 只需归类一次
+        return groups

@@ -1,222 +1,246 @@
 #!/usr/bin/env python3
-
 import os
 import sys
 import json
-import pickle
 import logging
 import argparse
 import traceback
 import re
+import shutil
 from pathlib import Path
-from typing import Dict, List, Tuple
 
-# 导入子模块
+# 假设所有子模块都在同一目录下
 try:
     from _1_parse_var_trace import read_data_file, parse_variables, export_to_file
     from _2_struct_pattern import LoopPatternDetector, parse_json_file
     from _3_parse_all_section import StaticTableParser
     from _4_struct_array_dfg import StructDataFlowGraphGenerator
-    from _5_compute_partitions import parse_dot_to_networkx, fill_align_num, tree_heuristic, calculate_partition_weights
+    from _5_compute_partitions import parse_dot_to_networkx, fill_align_num, tree_heuristic
     from _6_struct_regroup import StructReorganizer
     from _7_parse_nested_fields import parse_nested_fields
     from _8_replace_address_map import create_address_map
     from _9_parse_address_replace import process_address_replacement, read_data_file as read_csv_data
 except ImportError as e:
-    print(f"导入子模块失败，请检查路径: {e}")
+    print(f"导入失败: {e}")
     sys.exit(1)
 
 class IntegratedPipeline:
-    def __init__(self, base_output_dir: Path):
+    def __init__(self, base_output_dir: Path, mirror_root: Path):
         self.base_output_dir = base_output_dir
+        self.mirror_root = mirror_root # 干净的输出根目录
         self.logger = logging.getLogger("Pipeline")
         self._create_directories()
 
     def _create_directories(self):
-        dirs = ["trace-output", "pattern", "pattern-dot", "nested-fields"]
-        for d in dirs:
+        for d in ["trace-output", "pattern", "pattern-dot", "nested-fields"]:
             (self.base_output_dir / d).mkdir(parents=True, exist_ok=True)
+
+    def _sync_to_mirror(self, source_file: Path):
+        """将生成的重要文件镜像复制到干净的 results 目录"""
+        try:
+            parts = source_file.parts
+            rel_start = -1
+            for i, p in enumerate(parts):
+                if p.startswith("top_") or p.startswith("section_"):
+                    rel_start = i
+                    break
+            
+            if rel_start != -1:
+                rel_path = Path(*parts[rel_start:])
+                dest_path = self.mirror_root / rel_path
+                dest_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source_file, dest_path)
+                self.logger.info(f"镜像同步: {dest_path}")
+        except Exception as e:
+            self.logger.warning(f"镜像同步失败: {e}")
+
 
     def format_struct_var_name(self, struct_var: str) -> str:
         if struct_var.startswith("."):
-            parts = struct_var.split('.')
-            return ".".join(parts[:2]) if len(parts) > 2 else struct_var
-        return struct_var.split('.')[0]
-
-    def step5_handle_partitions(self, dot_path: str, section_dir: Path) -> bool:
-        target_json = section_dir / "partitions.json"
-        source_pkl = section_dir / "partitions.pkl"
+            first_dot_index = struct_var.find(".")
+            second_dot_index = struct_var.find(".", first_dot_index + 1)
+            if second_dot_index != -1:
+                struct_var = struct_var[:second_dot_index]
+        else:
+            first_dot_index = struct_var.find(".")
+            if first_dot_index != -1:
+                struct_var = struct_var[:first_dot_index]
+        return struct_var
+    
+    def run_folder_logic(self, csv_path: Path, section_json: str, 
+                         dfg_generator: StructDataFlowGraphGenerator,
+                         is_total: bool,
+                         top_k: int, skip_steps: int, cleanup: bool):
+        
+        self.logger.info(f"--- 处理: {self.base_output_dir.name} (Total模式: {is_total}) ---")
+        
         try:
-            if source_pkl.exists():
-                self.logger.info(f"转换 pkl -> json: {source_pkl}")
-                with open(source_pkl, 'rb') as f:
-                    data = pickle.load(f)
-                with open(target_json, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, indent=4)
-            if target_json.exists():
-                return True
-            # 默认算法
-            G = parse_dot_to_networkx(dot_path, 1.2)
-            G = fill_align_num(G, 20)
-            partitions = tree_heuristic(G, size_attr='size', weight_attr='weight', L=64)
-            export_to_file(partitions, target_json)
-            return True
-        except Exception as e:
-            self.logger.error(f"Step 5 失败: {e}")
-            return False
+            # Step 1: Parse Trace
+            if skip_steps < 1:
+                df = read_data_file(str(csv_path))
+                _, _, _, s_list, _ = parse_variables(df)
+                export_to_file(s_list, self.base_output_dir / "trace-output" / "struct_array_list.json")
 
-    def run_pipeline(self, input_csv_path: Path, section_json_path: str, 
-                     window_size: int = 10, top_k: int = 5, skip_steps: int = 0, cleanup: bool = False) -> bool:
-        try:
-            # Step 1-4
-            if skip_steps < 1: self.step1_parse_var_trace(input_csv_path, window_size)
-            if skip_steps < 2: self.step2_struct_pattern()
-            if skip_steps < 3: self.step3_parse_all_section(section_json_path)
-            dot_files_map = self.step4_struct_array_dfg()
+            # Step 2: Pattern
+            if skip_steps < 2:
+                detector = LoopPatternDetector()
+                detector.run_complete_analysis(
+                    str(self.base_output_dir / "trace-output" / "struct_array_list.json"),
+                    str(self.base_output_dir / "pattern" / "pattern_statistics.json"),
+                    str(self.base_output_dir / "pattern" / "path_vars.json"),
+                    str(self.base_output_dir / "pattern" / "path_prefix_statistics.json")
+                )
+
+            # Step 3: Static Table
+            if skip_steps < 3:
+                with open(section_json, 'r') as f: sj = json.load(f)
+                parser = StaticTableParser(sj)
+                export_to_file(parser.export_to_json_data(), self.base_output_dir / "resolved_static_table.json")
+                export_to_file(parser.path_size, self.base_output_dir / "path_size.json")
+
+            # Step 4: DFG Generation (核心修改：传入生成器实例和模式)
+            # 注意：无论 skip 多少，如果是 Total，必须运行 DFG 生成以填充 Mapping
+            # 如果是 Phase，必须依赖 Total 填充好的 Mapping
             
-            top_graphs = self.get_top_graphs_by_edges(top_k)
-            section_dirs = []
+            p_data = parse_json_file(str(self.base_output_dir / "pattern" / "pattern_statistics.json"))
+            p_size = parse_json_file(str(self.base_output_dir / "path_size.json"))
+            
+            # 这里调用修改后的 generate_all_graphs
+            graphs = dfg_generator.generate_all_graphs(p_data, p_size, is_total=is_total)
+            
+            dot_map = {}
+            for sv, dot_str in graphs.items():
+                safe_name = re.sub(r'[^\w\-_.]', '_', sv)
+                out_dot = self.base_output_dir / "pattern-dot" / f"{safe_name}.dot"
+                with open(out_dot, 'w') as f: f.write(dot_str)
+                dot_map[sv] = out_dot
+                # 镜像输出 DOT
+                self._sync_to_mirror(out_dot)
+            
+            # # 获取 Top K (基于边的数量)
+            # top_selected = []
+            # for sv, path in dot_map.items():
+            #     with open(path, 'r') as f: cnt = f.read().count('->')
+            #     top_selected.append((sv, path, cnt))
+            # top_selected = sorted(top_selected, key=lambda x: x[2], reverse=True)[:top_k]
 
-            for struct_var, dot_path, _ in top_graphs:
-                section_dir = self.base_output_dir / "nested-fields" / struct_var
-                section_dir.mkdir(parents=True, exist_ok=True)
+            # section_dirs = []
+            # for sv, dot_path, _ in top_selected:
+            #     s_dir = self.base_output_dir / "nested-fields" / sv
+            #     s_dir.mkdir(parents=True, exist_ok=True)
 
-                if skip_steps <= 5:
-                    if not self.step5_handle_partitions(dot_path, section_dir): continue
+            #     # Step 5: Partitions
+            #     # 注意：因为 Total 和 Phase 的节点 ID 一致，所以 partitions.json 在理论上应该是一致的
+            #     # 不，Phase 的边权重不同，分区结果可能不同。
+            #     # 但由于节点 ID 对齐了，这里生成的 partitions 是针对同一套 ID 的。
                 
-                if skip_steps < 6: self.step6_struct_regroup(dot_path, struct_var, section_dir)
-                if skip_steps < 7: self.step7_parse_nested_fields(struct_var, section_dir)
-                if skip_steps < 8: self.step8_replace_address_map(section_dir)
+            #     G = parse_dot_to_networkx(str(dot_path), 1.2)
+            #     G = fill_align_num(G, 20)
+            #     parts = tree_heuristic(G, size_attr='size', weight_attr='weight', L=64)
+            #     export_to_file(parts, s_dir / "partitions.json")
+
+            #     # Step 6: Regroup
+            #     # 需要读取 Step 3 的 static table
+            #     all_s = parse_json_file(str(self.base_output_dir / "resolved_static_table.json"))
+            #     base_name = self.format_struct_var_name(sv)
+            #     s_data = {base_name: all_s.get(base_name, {})}
                 
-                section_dirs.append(section_dir)
+            #     reorg = StructReorganizer(s_data, str(dot_path), parts)
+            #     new_s = reorg.reorganize_struct(base_name)
+            #     # export intermediate jsons if needed...
 
-            # Step 9: 强制执行并清理
-            self.step9_parse_address_replace(input_csv_path, section_dirs, cleanup)
-            return True
-        except Exception as e:
-            self.logger.error(f"异常: {e}")
-            return False
+            #     # Step 7 & 8: Nested Fields & Address Map
+            #     old_f = parse_nested_fields(s_data[base_name], base_name)
+            #     new_f = parse_nested_fields(new_s[base_name], base_name)
+                
+            #     map_file = s_dir / "nested_fields_address_map.txt"
+            #     self.logger.info(f"--- 处理: nested_fields_address_map.txt ---")
+            #     with open(map_file, "w", encoding="utf-8") as f:
+            #         for section_name, section_value in old_f.items():
+            #             new_map = new_f.get(section_name, {})
+            #             for var_name, addr in section_value.items():
+            #                 ori_addr = addr
+            #                 opt_addr = new_map.get(var_name, None)
+            #                 if opt_addr and ori_addr != opt_addr:
+            #                     f.write(f"{ori_addr:<25} {opt_addr:<25}\n")
+                
+            #     section_dirs.append(s_dir)
 
-    def step1_parse_var_trace(self, input_path, window):
-        df = read_data_file(str(input_path))
-        _, _, _, s_a_l, _ = parse_variables(df)
-        export_to_file(s_a_l, self.base_output_dir / "trace-output" / "struct_array_list.json")
+            # # Step 9: Replace CSV
+            # if section_dirs:
+            #     orig_df = read_csv_data(str(csv_path))
+            #     for s_d in section_dirs:
+            #         map_txt = s_d / "nested_fields_address_map.txt"
+            #         if not map_txt.exists(): continue
+                    
+            #         out_csv = s_d / "address_replaced.csv"
+            #         process_address_replacement(orig_df, str(map_txt), str(out_csv))
+                    
+            #         # 镜像输出 CSV
+            #         self._sync_to_mirror(out_csv)
 
-    def step2_struct_pattern(self):
-        detector = LoopPatternDetector()
-        in_f = self.base_output_dir / "trace-output" / "struct_array_list.json"
-        detector.run_complete_analysis(str(in_f), str(self.base_output_dir / "pattern" / "pattern_statistics.json"), 
-                                      str(self.base_output_dir / "pattern" / "path_vars.json"), 
-                                      str(self.base_output_dir / "pattern" / "path_prefix_statistics.json"))
+            #         # Cleanup
+            #         if cleanup:
+            #             # 删除中间的大文件
+            #             for tmp in ["nested_fields_address_map.txt", "nested_fields.json", "nested_fields_new.json"]:
+            #                 p = s_d / tmp
+            #                 if p.exists(): p.unlink()
 
-    def step3_parse_all_section(self, path):
-        with open(path, 'r') as f: sj = json.load(f)
-        parser = StaticTableParser(sj)
-        export_to_file(parser.export_to_json_data(), self.base_output_dir / "resolved_static_table.json")
-        export_to_file(parser.path_size, self.base_output_dir / "path_size.json")
-
-    def step4_struct_array_dfg(self):
-        gen = StructDataFlowGraphGenerator()
-        p_data = parse_json_file(str(self.base_output_dir / "pattern" / "pattern_statistics.json"))
-        p_size = parse_json_file(str(self.base_output_dir / "path_size.json"))
-        graphs = gen.generate_all_graphs(p_data, p_size)
-        dot_files = {}
-        for sv, g_dot in graphs.items():
-            safe_name = re.sub(r'[^\w\-_.]', '_', sv)
-            op = self.base_output_dir / "pattern-dot" / f"{safe_name}.dot"
-            with open(op, 'w') as f: f.write(g_dot)
-            dot_files[sv] = str(op)
-        export_to_file(dot_files, str(self.base_output_dir / "pattern-dot" / "dot_files.json"))
-        return dot_files
-
-    def get_top_graphs_by_edges(self, k):
-        dot_json = self.base_output_dir / "pattern-dot" / "dot_files.json"
-        if not dot_json.exists(): return []
-        dots = parse_json_file(str(dot_json))
-        res = []
-        for sv, path in dots.items():
-            if os.path.exists(path):
-                with open(path, 'r') as f: cnt = f.read().count('->')
-                res.append((sv, path, cnt))
-        return sorted(res, key=lambda x: x[2], reverse=True)[:k]
-
-    def step6_struct_regroup(self, dot_path, struct_var, section_dir):
-        all_s = parse_json_file(str(self.base_output_dir / "resolved_static_table.json"))
-        base_name = self.format_struct_var_name(struct_var)
-        s_data = {base_name: all_s.get(base_name, {})}
-        reg = StructReorganizer(struct_data=s_data, dot_file_path=dot_path, 
-                                partitions=parse_json_file(str(section_dir / "partitions.json")))
-        new_s = reg.reorganize_struct(base_name)
-        export_to_file(s_data, section_dir / "struct.json")
-        export_to_file(new_s, section_dir / "new_struct_hybrid.json")
-
-    def step7_parse_nested_fields(self, struct_var, section_dir):
-        base_name = self.format_struct_var_name(struct_var)
-        old_s = parse_json_file(str(section_dir / "struct.json"))
-        new_s = parse_json_file(str(section_dir / "new_struct_hybrid.json"))
-        export_to_file(parse_nested_fields(old_s.get(base_name, {}), base_name), section_dir / "nested_fields.json")
-        export_to_file(parse_nested_fields(new_s.get(base_name, {}), base_name), section_dir / "nested_fields_new.json")
-
-    def step8_replace_address_map(self, section_dir):
-        old = parse_json_file(str(section_dir / "nested_fields.json"))
-        new = parse_json_file(str(section_dir / "nested_fields_new.json"))
-        with open(section_dir / "nested_fields_address_map.txt", "w") as f:
-            for s_n, s_v in old.items():
-                n_m = new.get(s_n, {})
-                for v_n, addr in s_v.items():
-                    opt = n_m.get(v_n)
-                    if opt and addr != opt:
-                        f.write(f"{addr:<25} {opt:<25}\n")
-
-    def step9_parse_address_replace(self, input_csv, section_dirs, cleanup):
-        # 读取完整原始CSV以保留 length 等信息
-        df = read_csv_data(str(input_csv))
-        for s_d in section_dirs:
-            map_file = s_d / "nested_fields_address_map.txt"
-            if not map_file.exists(): continue
-            
-            output_csv = s_d / "address_replaced.csv"
-            self.logger.info(f"生成完整地址替换文件: {output_csv}")
-            
-            # process_address_replacement 逻辑应确保返回保留全列的 DataFrame
-            process_address_replacement(df, str(map_file), str(output_csv), 
-                                     address_column='address', use_chunked=(df.memory_usage().sum() > 5e8))
-            
-            # 清理大文件
-            if cleanup:
-                self.logger.info(f"清理中间大文件: {s_d}")
-                files_to_del = ["nested_fields.json", "nested_fields_new.json", "nested_fields_address_map.txt"]
-                for f_name in files_to_del:
-                    p = s_d / f_name
-                    if p.exists(): p.unlink()
-                # 清理分块中间文件 (如果有)
-                for tmp_f in s_d.glob("output_chunk_*.csv"):
-                    tmp_f.unlink()
+        except Exception:
+            self.logger.error(traceback.format_exc())
 
 def main():
-    parser = argparse.ArgumentParser(description="集成分析流水线 (支持清理)")
-    parser.add_argument('--input_root', default='./output/extracted_results', help='输入根目录')
-    parser.add_argument('--prefix', default='section_path_id_31', help='要处理的文件夹名称前缀')
-    parser.add_argument('--section_json', required=True, help='static_table.json 路径')
-    parser.add_argument('--step', type=int, default=0, help='从哪一步开始运行')
-    parser.add_argument('--top_k', type=int, default=5, help='前K个图')
-    parser.add_argument('--cleanup', action='store_true', default=True, help='完成后删除中间大文件')
-    
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--input_root', default='./output/extracted_results', help='原始 CSV 所在的一级目录')
+    parser.add_argument('--section_json', default='./output/static_table.json')
+    parser.add_argument('--top_k', type=int, default=1)
+    parser.add_argument('--step', type=int, default=0)
+    parser.add_argument('--cleanup', action='store_true', default=True)
     args = parser.parse_args()
+
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     
-    csv_files = list(Path(args.input_root).rglob("*.csv"))
-    target_csvs = []
-    for f in csv_files:
-        if "address_replaced" in f.name: continue
-        # 检查整个路径中是否包含目标前缀
-        if any(part.startswith(args.prefix) for part in f.parts):
-            target_csvs.append(f)
-    for csv_file in target_csvs:
-        print(f"\n>>>> 处理目录: {csv_file.parent}")
-        pipeline = IntegratedPipeline(base_output_dir=csv_file.parent)
-        pipeline.run_pipeline(csv_file, args.section_json, skip_steps=args.step, 
-                              top_k=args.top_k, cleanup=args.cleanup)
+    input_root = Path(args.input_root)
+    # 创建镜像根目录 results (与 input_root 同级)
+    mirror_results = input_root.parent / "results"
+    mirror_results.mkdir(parents=True, exist_ok=True)
+    
+    # 找到所有的 top_xx 目录
+    top_dirs = set()
+    for p in input_root.rglob("top_*"):
+        if p.is_dir(): top_dirs.add(p)
+    
+    for top_dir in sorted(list(top_dirs)):
+        print(f"\n>>>> 正在处理变量组: {top_dir}")
+        
+        # 实例化 DFG 生成器 (一个 top 组共用一个生成器以保持 ID 一致)
+        dfg_gen = StructDataFlowGraphGenerator()
+        
+        # 2. 在该组内，优先寻找并运行 'total' (通常包含 total 关键字 或 a_total 排序在前)
+        # 假设 total 文件夹命名包含 'total'
+        subdirs = sorted([d for d in top_dir.iterdir() if d.is_dir()])
+        total_dir = next((d for d in subdirs if "total" in d.name.lower()), None)
+        phase_dirs = [d for d in subdirs if "total" not in d.name.lower()]
+        
+        # 运行 Total
+        if total_dir:
+            csv_file = next(total_dir.glob("*.csv"), None)
+            if csv_file:
+                pipe = IntegratedPipeline(total_dir, mirror_results)
+                pipe.run_folder_logic(csv_file, args.section_json, dfg_gen, 
+                                      is_total=True, # 关键：标记为 Total
+                                      top_k=args.top_k, skip_steps=args.step, cleanup=args.cleanup)
+        else:
+            print("警告: 未找到 Total 文件夹，Phases 的节点 ID 可能不一致！")
+
+        # 运行 Phases
+        for p_dir in phase_dirs:
+            csv_file = next(p_dir.glob("*.csv"), None)
+            if csv_file and "address_replaced" not in csv_file.name:
+                pipe = IntegratedPipeline(p_dir, mirror_results)
+                pipe.run_folder_logic(csv_file, args.section_json, dfg_gen, 
+                                      is_total=False, # 关键：标记为 Phase
+                                      top_k=args.top_k, skip_steps=args.step, cleanup=args.cleanup)
 
 if __name__ == "__main__":
     main()
