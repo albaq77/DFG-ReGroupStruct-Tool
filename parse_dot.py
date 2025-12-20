@@ -59,7 +59,7 @@ def parse_dot_to_networkx(file_path, n):
         G.add_edge(src, dst, weight=weight)
         
     # 将字符串节点名转换为整数，同时以 0 为起点
-    mapping = {n: int(n) - 1 for n in G.nodes}
+    mapping = {n: str(int(n) - 1) for n in G.nodes}
     G = nx.relabel_nodes(G, mapping, copy=True)
 
     return G

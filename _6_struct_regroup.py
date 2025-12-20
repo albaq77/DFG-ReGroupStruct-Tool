@@ -43,7 +43,7 @@ class StructReorganizer:
         for p_id, nodes in self.partitions.items():
             for node_id in nodes:
                 self.node_id_to_partition[node_id] = p_id
-                self.partitions_set_label.add(self.node_id_to_label[node_id])  
+                self.partitions_set_label.add(self.node_id_to_label[int(node_id)])  
 
         for partition_id, nodes_in_order in self.partitions.items():
             for index, node_id in enumerate(nodes_in_order):

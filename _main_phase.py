@@ -7,6 +7,7 @@ import argparse
 import traceback
 import re
 import shutil
+import pickle
 from pathlib import Path
 
 # 假设所有子模块都在同一目录下
@@ -25,18 +26,32 @@ except ImportError as e:
     sys.exit(1)
 
 class IntegratedPipeline:
-    def __init__(self, base_output_dir: Path, mirror_root: Path):
+    def __init__(self, base_output_dir: Path, mirror_root: Path, flat_root: Path = None):
         self.base_output_dir = base_output_dir
-        self.mirror_root = mirror_root # 干净的输出根目录
+        self.mirror_root = mirror_root  # 层级结构镜像目录
+        self.flat_root = flat_root      # 扁平化输出目录
         self.logger = logging.getLogger("Pipeline")
         self._create_directories()
+        
+        # 用于构建扁平化文件名的上下文
+        self.current_top_dir = None
+        self.current_phase_name = None
 
     def _create_directories(self):
         for d in ["trace-output", "pattern", "pattern-dot", "nested-fields"]:
             (self.base_output_dir / d).mkdir(parents=True, exist_ok=True)
+        
+        # 创建扁平化输出目录
+        if self.flat_root:
+            self.flat_root.mkdir(parents=True, exist_ok=True)
+
+    def set_context(self, top_dir: Path, phase_name: str):
+        """设置当前处理的上下文信息，用于生成扁平化文件名"""
+        self.current_top_dir = top_dir.name
+        self.current_phase_name = phase_name
 
     def _sync_to_mirror(self, source_file: Path):
-        """将生成的重要文件镜像复制到干净的 results 目录"""
+        """将生成的重要文件镜像复制到干净的 results 目录（层级结构）"""
         try:
             parts = source_file.parts
             rel_start = -1
@@ -50,10 +65,57 @@ class IntegratedPipeline:
                 dest_path = self.mirror_root / rel_path
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source_file, dest_path)
-                self.logger.info(f"镜像同步: {dest_path}")
+                self.logger.info(f"镜像同步(层级): {dest_path}")
         except Exception as e:
             self.logger.warning(f"镜像同步失败: {e}")
 
+    def _sync_to_flat(self, source_file: Path, struct_var: str, file_type: str):
+        """
+        将文件同步到扁平化目录，文件名格式：
+        {struct_var}_{top_dir}_{phase_name}.{ext}
+        
+        Args:
+            source_file: 源文件路径
+            struct_var: 结构体变量名（如 section_path_id_31.path_id_31）
+            file_type: 文件类型（'dot', 'csv', 等）
+        """
+        if not self.flat_root:
+            return
+        
+        try:
+            # 清理结构体名称中的特殊字符
+            safe_struct = re.sub(r'[^\w\-_.]', '_', struct_var)
+            
+            # 构建扁平化文件名
+            flat_name = f"{safe_struct}_{self.current_top_dir}_{self.current_phase_name}"
+            
+            if file_type == 'dot':
+                # DOT 文件转换为 PKL
+                pkl_name = f"{flat_name}.pkl"
+                pkl_path = self.flat_root / pkl_name
+                
+                # 解析 DOT 并保存为 PKL
+                G = parse_dot_to_networkx(str(source_file), 1.2)
+                with open(pkl_path, "wb") as f:
+                    pickle.dump(G, f)
+                self.logger.info(f"扁平化同步(PKL): {pkl_path}")
+                
+            # elif file_type == 'csv':
+            #     # CSV 文件直接复制
+            #     csv_name = f"{flat_name}.csv"
+            #     csv_path = self.flat_root / csv_name
+            #     shutil.copy2(source_file, csv_path)
+            #     self.logger.info(f"扁平化同步(CSV): {csv_path}")
+                
+            # else:
+            #     # 其他文件类型直接复制
+            #     ext = source_file.suffix
+            #     dest_path = self.flat_root / f"{flat_name}{ext}"
+            #     shutil.copy2(source_file, dest_path)
+            #     self.logger.info(f"扁平化同步: {dest_path}")
+                
+        except Exception as e:
+            self.logger.warning(f"扁平化同步失败: {e}")
 
     def format_struct_var_name(self, struct_var: str) -> str:
         if struct_var.startswith("."):
@@ -98,14 +160,10 @@ class IntegratedPipeline:
                 export_to_file(parser.export_to_json_data(), self.base_output_dir / "resolved_static_table.json")
                 export_to_file(parser.path_size, self.base_output_dir / "path_size.json")
 
-            # Step 4: DFG Generation (核心修改：传入生成器实例和模式)
-            # 注意：无论 skip 多少，如果是 Total，必须运行 DFG 生成以填充 Mapping
-            # 如果是 Phase，必须依赖 Total 填充好的 Mapping
-            
+            # Step 4: DFG Generation
             p_data = parse_json_file(str(self.base_output_dir / "pattern" / "pattern_statistics.json"))
             p_size = parse_json_file(str(self.base_output_dir / "path_size.json"))
             
-            # 这里调用修改后的 generate_all_graphs
             graphs = dfg_generator.generate_all_graphs(p_data, p_size, is_total=is_total)
             
             dot_map = {}
@@ -114,77 +172,79 @@ class IntegratedPipeline:
                 out_dot = self.base_output_dir / "pattern-dot" / f"{safe_name}.dot"
                 with open(out_dot, 'w') as f: f.write(dot_str)
                 dot_map[sv] = out_dot
-                # 镜像输出 DOT
+                
+                # 层级镜像同步
                 self._sync_to_mirror(out_dot)
+                
+                # 扁平化同步（DOT -> PKL）
+                self._sync_to_flat(out_dot, sv, 'dot')
             
-            # # 获取 Top K (基于边的数量)
-            # top_selected = []
-            # for sv, path in dot_map.items():
-            #     with open(path, 'r') as f: cnt = f.read().count('->')
-            #     top_selected.append((sv, path, cnt))
-            # top_selected = sorted(top_selected, key=lambda x: x[2], reverse=True)[:top_k]
+            # 获取 Top K (基于边的数量)
+            top_selected = []
+            for sv, path in dot_map.items():
+                with open(path, 'r') as f: cnt = f.read().count('->')
+                top_selected.append((sv, path, cnt))
+            top_selected = sorted(top_selected, key=lambda x: x[2], reverse=True)[:top_k]
 
-            # section_dirs = []
-            # for sv, dot_path, _ in top_selected:
-            #     s_dir = self.base_output_dir / "nested-fields" / sv
-            #     s_dir.mkdir(parents=True, exist_ok=True)
+            section_dirs = []
+            for sv, dot_path, _ in top_selected:
+                s_dir = self.base_output_dir / "nested-fields" / sv
+                s_dir.mkdir(parents=True, exist_ok=True)
 
-            #     # Step 5: Partitions
-            #     # 注意：因为 Total 和 Phase 的节点 ID 一致，所以 partitions.json 在理论上应该是一致的
-            #     # 不，Phase 的边权重不同，分区结果可能不同。
-            #     # 但由于节点 ID 对齐了，这里生成的 partitions 是针对同一套 ID 的。
+                # Step 5: Partitions
+                G = parse_dot_to_networkx(str(dot_path), 1.2)
+                G = fill_align_num(G, 20)
+                parts = tree_heuristic(G, size_attr='size', weight_attr='weight', L=64)
+                export_to_file(parts, s_dir / "partitions.json")
+
+                # Step 6: Regroup
+                all_s = parse_json_file(str(self.base_output_dir / "resolved_static_table.json"))
+                base_name = self.format_struct_var_name(sv)
+                s_data = {base_name: all_s.get(base_name, {})}
                 
-            #     G = parse_dot_to_networkx(str(dot_path), 1.2)
-            #     G = fill_align_num(G, 20)
-            #     parts = tree_heuristic(G, size_attr='size', weight_attr='weight', L=64)
-            #     export_to_file(parts, s_dir / "partitions.json")
+                reorg = StructReorganizer(s_data, str(dot_path), parts)
+                new_s = reorg.reorganize_struct(base_name)
 
-            #     # Step 6: Regroup
-            #     # 需要读取 Step 3 的 static table
-            #     all_s = parse_json_file(str(self.base_output_dir / "resolved_static_table.json"))
-            #     base_name = self.format_struct_var_name(sv)
-            #     s_data = {base_name: all_s.get(base_name, {})}
+                # Step 7 & 8: Nested Fields & Address Map
+                old_f = parse_nested_fields(s_data[base_name], base_name)
+                new_f = parse_nested_fields(new_s[base_name], base_name)
                 
-            #     reorg = StructReorganizer(s_data, str(dot_path), parts)
-            #     new_s = reorg.reorganize_struct(base_name)
-            #     # export intermediate jsons if needed...
+                map_file = s_dir / "nested_fields_address_map.txt"
+                self.logger.info(f"--- 处理: nested_fields_address_map.txt ---")
+                with open(map_file, "w", encoding="utf-8") as f:
+                    for section_name, section_value in old_f.items():
+                        new_map = new_f.get(section_name, {})
+                        for var_name, addr in section_value.items():
+                            ori_addr = addr
+                            opt_addr = new_map.get(var_name, None)
+                            if opt_addr and ori_addr != opt_addr:
+                                f.write(f"{ori_addr:<25} {opt_addr:<25}\n")
+                
+                section_dirs.append(s_dir)
 
-            #     # Step 7 & 8: Nested Fields & Address Map
-            #     old_f = parse_nested_fields(s_data[base_name], base_name)
-            #     new_f = parse_nested_fields(new_s[base_name], base_name)
-                
-            #     map_file = s_dir / "nested_fields_address_map.txt"
-            #     self.logger.info(f"--- 处理: nested_fields_address_map.txt ---")
-            #     with open(map_file, "w", encoding="utf-8") as f:
-            #         for section_name, section_value in old_f.items():
-            #             new_map = new_f.get(section_name, {})
-            #             for var_name, addr in section_value.items():
-            #                 ori_addr = addr
-            #                 opt_addr = new_map.get(var_name, None)
-            #                 if opt_addr and ori_addr != opt_addr:
-            #                     f.write(f"{ori_addr:<25} {opt_addr:<25}\n")
-                
-            #     section_dirs.append(s_dir)
-
-            # # Step 9: Replace CSV
-            # if section_dirs:
-            #     orig_df = read_csv_data(str(csv_path))
-            #     for s_d in section_dirs:
-            #         map_txt = s_d / "nested_fields_address_map.txt"
-            #         if not map_txt.exists(): continue
+            # Step 9: Replace CSV
+            if section_dirs:
+                orig_df = read_csv_data(str(csv_path))
+                for s_d in section_dirs:
+                    map_txt = s_d / "nested_fields_address_map.txt"
+                    if not map_txt.exists(): continue
                     
-            #         out_csv = s_d / "address_replaced.csv"
-            #         process_address_replacement(orig_df, str(map_txt), str(out_csv))
+                    out_csv = s_d / "address_replaced.csv"
+                    process_address_replacement(orig_df, str(map_txt), str(out_csv))
                     
-            #         # 镜像输出 CSV
-            #         self._sync_to_mirror(out_csv)
+                    # 层级镜像同步
+                    self._sync_to_mirror(out_csv)
+                    
+                    # 扁平化同步 CSV
+                    # 提取 struct_var 从 section 目录名
+                    struct_var = s_d.name
+                    self._sync_to_flat(out_csv, struct_var, 'csv')
 
-            #         # Cleanup
-            #         if cleanup:
-            #             # 删除中间的大文件
-            #             for tmp in ["nested_fields_address_map.txt", "nested_fields.json", "nested_fields_new.json"]:
-            #                 p = s_d / tmp
-            #                 if p.exists(): p.unlink()
+                    # Cleanup
+                    if cleanup:
+                        for tmp in ["nested_fields_address_map.txt", "nested_fields.json", "nested_fields_new.json"]:
+                            p = s_d / tmp
+                            if p.exists(): p.unlink()
 
         except Exception:
             self.logger.error(traceback.format_exc())
@@ -196,14 +256,23 @@ def main():
     parser.add_argument('--top_k', type=int, default=1)
     parser.add_argument('--step', type=int, default=0)
     parser.add_argument('--cleanup', action='store_true', default=True)
+    parser.add_argument('--enable_flat', action='store_true', default=True, help='启用扁平化输出模式')
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     
     input_root = Path(args.input_root)
-    # 创建镜像根目录 results (与 input_root 同级)
+    
+    # 创建层级镜像根目录 results
     mirror_results = input_root.parent / "results"
     mirror_results.mkdir(parents=True, exist_ok=True)
+    
+    # 创建扁平化输出目录（如果启用）
+    flat_results = None
+    if args.enable_flat:
+        flat_results = input_root.parent / "flat_results"
+        flat_results.mkdir(parents=True, exist_ok=True)
+        print(f"扁平化输出已启用: {flat_results}")
     
     # 找到所有的 top_xx 目录
     top_dirs = set()
@@ -213,11 +282,10 @@ def main():
     for top_dir in sorted(list(top_dirs)):
         print(f"\n>>>> 正在处理变量组: {top_dir}")
         
-        # 实例化 DFG 生成器 (一个 top 组共用一个生成器以保持 ID 一致)
+        # 实例化 DFG 生成器
         dfg_gen = StructDataFlowGraphGenerator()
         
-        # 2. 在该组内，优先寻找并运行 'total' (通常包含 total 关键字 或 a_total 排序在前)
-        # 假设 total 文件夹命名包含 'total'
+        # 找到 total 和 phase 目录
         subdirs = sorted([d for d in top_dir.iterdir() if d.is_dir()])
         total_dir = next((d for d in subdirs if "total" in d.name.lower()), None)
         phase_dirs = [d for d in subdirs if "total" not in d.name.lower()]
@@ -225,10 +293,11 @@ def main():
         # 运行 Total
         if total_dir:
             csv_file = next(total_dir.glob("*.csv"), None)
-            if csv_file:
-                pipe = IntegratedPipeline(total_dir, mirror_results)
+            if csv_file and "address_replaced" not in csv_file.name:
+                pipe = IntegratedPipeline(total_dir, mirror_results, flat_results)
+                pipe.set_context(top_dir, total_dir.name)  # 设置上下文
                 pipe.run_folder_logic(csv_file, args.section_json, dfg_gen, 
-                                      is_total=True, # 关键：标记为 Total
+                                      is_total=True,
                                       top_k=args.top_k, skip_steps=args.step, cleanup=args.cleanup)
         else:
             print("警告: 未找到 Total 文件夹，Phases 的节点 ID 可能不一致！")
@@ -237,9 +306,10 @@ def main():
         for p_dir in phase_dirs:
             csv_file = next(p_dir.glob("*.csv"), None)
             if csv_file and "address_replaced" not in csv_file.name:
-                pipe = IntegratedPipeline(p_dir, mirror_results)
+                pipe = IntegratedPipeline(p_dir, mirror_results, flat_results)
+                pipe.set_context(top_dir, p_dir.name)  # 设置上下文
                 pipe.run_folder_logic(csv_file, args.section_json, dfg_gen, 
-                                      is_total=False, # 关键：标记为 Phase
+                                      is_total=False,
                                       top_k=args.top_k, skip_steps=args.step, cleanup=args.cleanup)
 
 if __name__ == "__main__":
