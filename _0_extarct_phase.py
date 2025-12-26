@@ -101,10 +101,10 @@ def extract_and_split(input_file, target_vars, top_n_list, output_dir):
 
 if __name__ == "__main__":
     # 配置参数
-    INPUT_CSV = "D:\\graduate\\benchmark\\HuaWei3\\desensitized_v3_pid.csv"  # 替换为你的文件名
-    # INPUT_CSV = "D:\\graduate\\benchmark\\HuaWei3\\output_chunk_9.csv"
+    # INPUT_CSV = "D:\\graduate\\benchmark\\HuaWei3\\desensitized_v3_pid.csv"  # 替换为你的文件名
+    INPUT_CSV = "D:\\graduate\\benchmark\\HuaWei3\\output_chunk_9.csv"
     TARGET_VARIABLES = ["section_path_id_31"]
-    TOP_N_CONFIG = [32, 40, 48]
+    TOP_N_CONFIG = [32]
     OUTPUT_PATH = "./output/extracted_results"
 
     extract_and_split(INPUT_CSV, TARGET_VARIABLES, TOP_N_CONFIG, OUTPUT_PATH)

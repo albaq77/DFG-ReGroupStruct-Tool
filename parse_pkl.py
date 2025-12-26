@@ -290,24 +290,24 @@ class PKLJSONConverter:
 # 使用示例
 if __name__ == "__main__":
     # 创建转换器实例
-    converter = PKLJSONConverter(base_output_dir="./output")
+    converter = PKLJSONConverter(base_output_dir="./phase_single_json")
     
-    # === 示例1: 拆分包含数组结构的PKL文件 ===
-    print("="*60)
-    print("示例1: 拆分PKL文件(从数组中提取字典)")
-    print("="*60)
+    # # === 示例1: 拆分包含数组结构的PKL文件 ===
+    # print("="*60)
+    # print("示例1: 拆分PKL文件(从数组中提取字典)")
+    # print("="*60)
     
-    # 如果你有实际的PKL文件路径,替换这里
-    pkl_path = "D:\\graduate\\codeProgram\\HUAWEIProject\\DFG-ReGroupStruct-Tool\\output\\pattern-dot\\section_path_id_31.path_id_31\\pkl-mutli-thread\\0.pkl"
-    
-    if os.path.exists(pkl_path):
-        converter.split_pkl_by_top_level(pkl_path, output_dir="./output/split_result")
-    else:
-        print(f"文件不存在: {pkl_path}")
-        print("请修改 pkl_path 变量为你的实际文件路径\n")
+    # # 如果你有实际的PKL文件路径,替换这里
+    # # pkl_path = "D:\\graduate\\codeProgram\\HUAWEIProject\\DFG-ReGroupStruct-Tool\\output\\pattern-dot\\section_path_id_31.path_id_31\\pkl-mutli-thread\\0.pkl"
+    # pkl_path = "./phase_single/section_path_id_31.path_id_31_top_32_phase_1.pkl.partition.pkl"
+    # if os.path.exists(pkl_path):
+    #     converter.split_pkl_by_top_level(pkl_path, output_dir="./output/split_result")
+    # else:
+    #     print(f"文件不存在: {pkl_path}")
+    #     print("请修改 pkl_path 变量为你的实际文件路径\n")
     
     # 批量转换刚才拆分出的PKL文件
-    split_folder = "./output/test_split"
+    split_folder = "./phase_single/"
     if os.path.exists(split_folder):
         converter.batch_convert_folder(split_folder, to_format='json')
     

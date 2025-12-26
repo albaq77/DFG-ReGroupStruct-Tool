@@ -109,7 +109,6 @@ def read_data_file(file_path):
                     df = pd.read_csv(file_path,
                                    usecols=['address'], 
                                    encoding='gbk')
-            # df.to_csv(os.path.join(os.path.dirname(file_path), f'output_chunk_pid.csv'), index=False)
             return df
             
         else:

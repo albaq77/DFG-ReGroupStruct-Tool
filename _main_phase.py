@@ -100,19 +100,19 @@ class IntegratedPipeline:
                     pickle.dump(G, f)
                 self.logger.info(f"扁平化同步(PKL): {pkl_path}")
                 
-            # elif file_type == 'csv':
-            #     # CSV 文件直接复制
-            #     csv_name = f"{flat_name}.csv"
-            #     csv_path = self.flat_root / csv_name
-            #     shutil.copy2(source_file, csv_path)
-            #     self.logger.info(f"扁平化同步(CSV): {csv_path}")
+            elif file_type == 'csv':
+                # CSV 文件直接复制
+                csv_name = f"{flat_name}.csv"
+                csv_path = self.flat_root / csv_name
+                shutil.copy2(source_file, csv_path)
+                self.logger.info(f"扁平化同步(CSV): {csv_path}")
                 
-            # else:
-            #     # 其他文件类型直接复制
-            #     ext = source_file.suffix
-            #     dest_path = self.flat_root / f"{flat_name}{ext}"
-            #     shutil.copy2(source_file, dest_path)
-            #     self.logger.info(f"扁平化同步: {dest_path}")
+            else:
+                # 其他文件类型直接复制
+                ext = source_file.suffix
+                dest_path = self.flat_root / f"{flat_name}{ext}"
+                shutil.copy2(source_file, dest_path)
+                self.logger.info(f"扁平化同步: {dest_path}")
                 
         except Exception as e:
             self.logger.warning(f"扁平化同步失败: {e}")
@@ -191,19 +191,25 @@ class IntegratedPipeline:
                 s_dir = self.base_output_dir / "nested-fields" / sv
                 s_dir.mkdir(parents=True, exist_ok=True)
 
-                # Step 5: Partitions
-                G = parse_dot_to_networkx(str(dot_path), 1.2)
-                G = fill_align_num(G, 20)
-                parts = tree_heuristic(G, size_attr='size', weight_attr='weight', L=64)
-                export_to_file(parts, s_dir / "partitions.json")
+                # # Step 5: Partitions
+                # if skip_steps < 5:
+                #     G = parse_dot_to_networkx(str(dot_path), 1.2)
+                #     G = fill_align_num(G, 20)
+                #     parts = tree_heuristic(G, size_attr='size', weight_attr='weight', L=64)
+                #     export_to_file(parts, s_dir / "partitions.json")
 
                 # Step 6: Regroup
                 all_s = parse_json_file(str(self.base_output_dir / "resolved_static_table.json"))
                 base_name = self.format_struct_var_name(sv)
                 s_data = {base_name: all_s.get(base_name, {})}
+                parts = parse_json_file(str(self.base_output_dir / "nested-fields"  / "partitions.json"))
+                self._sync_to_flat(self.base_output_dir / "nested-fields"  / "partitions.json", sv, 'json')
                 
                 reorg = StructReorganizer(s_data, str(dot_path), parts)
                 new_s = reorg.reorganize_struct(base_name)
+
+                export_to_file(s_data, s_dir / "source_struct.json")
+                export_to_file(new_s, s_dir / "optim_struct.json")
 
                 # Step 7 & 8: Nested Fields & Address Map
                 old_f = parse_nested_fields(s_data[base_name], base_name)
@@ -224,21 +230,50 @@ class IntegratedPipeline:
 
             # Step 9: Replace CSV
             if section_dirs:
-                orig_df = read_csv_data(str(csv_path))
+                orig_df = read_data_file(str(csv_path))
                 for s_d in section_dirs:
                     map_txt = s_d / "nested_fields_address_map.txt"
                     if not map_txt.exists(): continue
                     
                     out_csv = s_d / "address_replaced.csv"
-                    process_address_replacement(orig_df, str(map_txt), str(out_csv))
-                    
-                    # 层级镜像同步
-                    self._sync_to_mirror(out_csv)
+                    out_all_csv = s_d / "address_all_replaced.csv"
+                    replaced_df = process_address_replacement(orig_df, str(map_txt), str(out_csv))
+                    # 验证行数是否相等
+                    if replaced_df is not None and orig_df is not None:
+                        if len(replaced_df) != len(orig_df):
+                            self.logger.error(f"行数不匹配: orig_df={len(orig_df)}, replaced_df={len(replaced_df)}")
+                            continue
+                        
+                        # 方案1：如果 process_address_replacement 返回完整的 DataFrame
+                        # 直接使用返回的 DataFrame
+                        if 'address' in replaced_df.columns and len(replaced_df.columns) > 1:
+                            # 已经是完整的 DataFrame
+                            final_df = replaced_df
+                        else:
+                            # 方案2：如果只返回 address 列，需要替换原始 DataFrame 的 address 列
+                            final_df = orig_df.copy()
+                            
+                            # 替换 address 列
+                            if 'address' in replaced_df.columns:
+                                final_df['address'] = replaced_df['address']
+                            elif len(replaced_df.columns) == 1:
+                                # 如果只有一列但列名不是 'address'
+                                final_df['address'] = replaced_df.iloc[:, 0]
+                            else:
+                                self.logger.error(f"无法识别 replaced_df 的格式")
+                                continue
+                        
+                        # 保存完整的替换后的 CSV
+                        final_df.to_csv(out_all_csv, index=False)
+                        self.logger.info(f"地址替换完成，保存到: {out_all_csv}")
+                            
+                    # # # 层级镜像同步
+                    # self._sync_to_mirror(out_csv)
                     
                     # 扁平化同步 CSV
                     # 提取 struct_var 从 section 目录名
                     struct_var = s_d.name
-                    self._sync_to_flat(out_csv, struct_var, 'csv')
+                    self._sync_to_flat(out_all_csv, struct_var, 'csv')
 
                     # Cleanup
                     if cleanup:
