@@ -42,12 +42,12 @@ class StructReorganizer:
     
         for p_id, nodes in self.partitions.items():
             for node_id in nodes:
-                self.node_id_to_partition[node_id] = p_id
+                self.node_id_to_partition[int(node_id)] = int(p_id)
                 self.partitions_set_label.add(self.node_id_to_label[int(node_id)])  
 
         for partition_id, nodes_in_order in self.partitions.items():
             for index, node_id in enumerate(nodes_in_order):
-                self.node_position_map[node_id] = index
+                self.node_position_map[int(node_id)] = index
     
     def parse_dot_to_networkx(self, file_path: str) -> nx.Graph:
         """解析DOT文件 (简化版)"""

@@ -191,18 +191,18 @@ class IntegratedPipeline:
                 s_dir = self.base_output_dir / "nested-fields" / sv
                 s_dir.mkdir(parents=True, exist_ok=True)
 
-                # # Step 5: Partitions
-                # if skip_steps < 5:
-                #     G = parse_dot_to_networkx(str(dot_path), 1.2)
-                #     G = fill_align_num(G, 20)
-                #     parts = tree_heuristic(G, size_attr='size', weight_attr='weight', L=64)
-                #     export_to_file(parts, s_dir / "partitions.json")
+                # Step 5: Partitions
+                if skip_steps < 5:
+                    G = parse_dot_to_networkx(str(dot_path), 1.2)
+                    G = fill_align_num(G, 20)
+                    parts = tree_heuristic(G, size_attr='size', weight_attr='weight', L=64)
+                    export_to_file(parts, s_dir / "partitions.json")
 
                 # Step 6: Regroup
                 all_s = parse_json_file(str(self.base_output_dir / "resolved_static_table.json"))
                 base_name = self.format_struct_var_name(sv)
                 s_data = {base_name: all_s.get(base_name, {})}
-                parts = parse_json_file(str(self.base_output_dir / "nested-fields"  / "partitions.json"))
+                parts = parse_json_file(str(self.base_output_dir / "nested-fields"  /"partitions.json"))
                 self._sync_to_flat(self.base_output_dir / "nested-fields"  / "partitions.json", sv, 'json')
                 
                 reorg = StructReorganizer(s_data, str(dot_path), parts)
