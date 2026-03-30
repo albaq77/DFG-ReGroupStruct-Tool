@@ -80,31 +80,31 @@ def extract_and_split(input_file, target_vars, top_n_list, output_dir):
             base_name = f"{var}_top{n}"
             extracted_df.to_csv(os.path.join(total_dir, f"{base_name}_total.csv"), index=False)
             
-            # 保存 2-5: 均分为四份 (按原始访问顺序)
-            total_len = len(extracted_df)
-            chunk_size = total_len // 4
+            # # 保存 2-5: 均分为四份 (按原始访问顺序)
+            # total_len = len(extracted_df)
+            # chunk_size = total_len // 4
             
-            for i in range(4):
-                start = i * chunk_size
-                # 最后一份包含所有余项
-                end = (i + 1) * chunk_size if i < 3 else total_len
+            # for i in range(4):
+            #     start = i * chunk_size
+            #     # 最后一份包含所有余项
+            #     end = (i + 1) * chunk_size if i < 3 else total_len
                 
-                chunk_df = extracted_df.iloc[start:end]
-                chunk_filename = f"{base_name}_phase_{i+1}.csv"
-                phase_dir = os.path.join(target_dir, f"phase_{i+1}")
-                if not os.path.exists(phase_dir):
-                    os.makedirs(phase_dir)
+            #     chunk_df = extracted_df.iloc[start:end]
+            #     chunk_filename = f"{base_name}_phase_{i+1}.csv"
+            #     phase_dir = os.path.join(target_dir, f"phase_{i+1}")
+            #     if not os.path.exists(phase_dir):
+            #         os.makedirs(phase_dir)
             
-                chunk_df.to_csv(os.path.join(phase_dir, chunk_filename), index=False)
+            #     chunk_df.to_csv(os.path.join(phase_dir, chunk_filename), index=False)
                 
             logging.info(f"完成导出: {var} 在 Top {n} 模式下的 5 个文件")
 
 if __name__ == "__main__":
     # 配置参数
-    # INPUT_CSV = "D:\\graduate\\benchmark\\HuaWei3\\desensitized_v3_pid.csv"  # 替换为你的文件名
-    INPUT_CSV = "D:\\graduate\\benchmark\\HuaWei3\\output_chunk_9.csv"
+    INPUT_CSV = "D:\\graduate\\benchmark\\HuaWei3\\desensitized_v3_pid.csv"  # 替换为你的文件名
+    # INPUT_CSV = "D:\\graduate\\benchmark\\HuaWei3\\output_chunk_9.csv"
     TARGET_VARIABLES = ["section_path_id_31"]
-    TOP_N_CONFIG = [32]
+    TOP_N_CONFIG = [32, 40, 48]
     OUTPUT_PATH = "./output/extracted_results"
 
     extract_and_split(INPUT_CSV, TARGET_VARIABLES, TOP_N_CONFIG, OUTPUT_PATH)
