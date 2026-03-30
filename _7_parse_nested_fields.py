@@ -134,11 +134,11 @@ def parse_nested_fields(field_data: Dict[str, Any], field_name: str) -> Dict[str
     return result
 
 def main():
-    struct_name = "section_path_id_3"
-    nested_fields_old = parse_nested_fields(parse_json_file(f'./output/nested-fields/{struct_name}/struct.json')[struct_name], struct_name)
-    export_to_file(nested_fields_old, f'./output/nested-fields/{struct_name}/nested_fields.json')
-    nested_fields_new = parse_nested_fields(parse_json_file(f'./output/nested-fields/{struct_name}/new_struct_hybrid.json')[struct_name], struct_name)
-    export_to_file(nested_fields_new, f'./output/nested-fields/{struct_name}/nested_fields_new.json')
+    struct_name = "section_path_id_31"
+    nested_fields_old = parse_nested_fields(parse_json_file(f'./output/section_path_id_31_bak/top_32/phase_1/nested-fields/{struct_name}/source_struct.json')[struct_name], struct_name)
+    export_to_file(nested_fields_old, f'./output/section_path_id_31_bak/top_32/phase_1/nested-fields/{struct_name}/nested_fields.json')
+    nested_fields_new = parse_nested_fields(parse_json_file(f'./output/section_path_id_31_bak/top_32/phase_1/nested-fields/{struct_name}/optim_struct.json')[struct_name], struct_name)
+    export_to_file(nested_fields_new, f'./output/section_path_id_31_bak/top_32/phase_1/nested-fields/{struct_name}/nested_fields_new.json')
 
 if __name__ == "__main__":
     main()
