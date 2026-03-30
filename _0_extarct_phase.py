@@ -80,22 +80,22 @@ def extract_and_split(input_file, target_vars, top_n_list, output_dir):
             base_name = f"{var}_top{n}"
             extracted_df.to_csv(os.path.join(total_dir, f"{base_name}_total.csv"), index=False)
             
-            # # 保存 2-5: 均分为四份 (按原始访问顺序)
-            # total_len = len(extracted_df)
-            # chunk_size = total_len // 4
+            # 保存 2-5: 均分为四份 (按原始访问顺序)
+            total_len = len(extracted_df)
+            chunk_size = total_len // 4
             
-            # for i in range(4):
-            #     start = i * chunk_size
-            #     # 最后一份包含所有余项
-            #     end = (i + 1) * chunk_size if i < 3 else total_len
+            for i in range(4):
+                start = i * chunk_size
+                # 最后一份包含所有余项
+                end = (i + 1) * chunk_size if i < 3 else total_len
                 
-            #     chunk_df = extracted_df.iloc[start:end]
-            #     chunk_filename = f"{base_name}_phase_{i+1}.csv"
-            #     phase_dir = os.path.join(target_dir, f"phase_{i+1}")
-            #     if not os.path.exists(phase_dir):
-            #         os.makedirs(phase_dir)
+                chunk_df = extracted_df.iloc[start:end]
+                chunk_filename = f"{base_name}_phase_{i+1}.csv"
+                phase_dir = os.path.join(target_dir, f"phase_{i+1}")
+                if not os.path.exists(phase_dir):
+                    os.makedirs(phase_dir)
             
-            #     chunk_df.to_csv(os.path.join(phase_dir, chunk_filename), index=False)
+                chunk_df.to_csv(os.path.join(phase_dir, chunk_filename), index=False)
                 
             logging.info(f"完成导出: {var} 在 Top {n} 模式下的 5 个文件")
 
